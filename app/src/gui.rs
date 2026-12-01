@@ -862,12 +862,29 @@ impl LoaderApp {
             .collapsible(false)
             .show(ctx, |ui| {
                 ui.heading(format!("eLeMeNt Loader {VERSION}"));
-                ui.label("Loader for Alchitry and 8BC FPGA boards.");
-                ui.label("© 2026 8BC – GPL-3.0-only, with an additional permission for FTDI D2XX.");
-                ui.label(
+                ui.label("Loader for eLeMeNt FPGA and Alchitry boards.");
+                ui.add_space(6.0);
+                egui::Grid::new("about")
+                    .num_columns(2)
+                    .spacing([12.0, 4.0])
+                    .show(ui, |ui| {
+                        ui.weak("Project");
+                        ui.label("eLeMeNt FPGA");
+                        ui.end_row();
+                        ui.weak("Author");
+                        ui.label("Jan Kucera / LMN128");
+                        ui.end_row();
+                        ui.weak("Licence");
+                        ui.label("GPL-3.0-only, with an additional permission for FTDI D2XX");
+                        ui.end_row();
+                        ui.weak("Source");
+                        ui.hyperlink("https://github.com/LMN128/eLoader");
+                        ui.end_row();
+                    });
+                ui.add_space(6.0);
+                ui.weak(
                     "Based on ideas and data from Alchitry Loader / Alchitry Labs (© Alchitry).",
                 );
-                ui.hyperlink("https://github.com/LMN128/eLoader");
             });
         self.show_about = open;
     }
