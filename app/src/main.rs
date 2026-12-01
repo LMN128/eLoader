@@ -232,6 +232,26 @@ fn cmd_info(device: &str, freq: u32) -> Result<()> {
     if idcode == 0 || idcode == 0xFFFF_FFFF {
         anyhow::bail!("no JTAG device responded (IDCODE {idcode:08X})");
     }
+    match xilinx::read_design_info(&mut jtag) {
+        Ok(d) if !d.done => println!("        Design: FPGA not configured"),
+        Ok(d) => {
+            match d.timestamp() {
+                Some(t) => println!(
+                    "        Design: built {t} (USR_ACCESS {:08X})",
+                    d.usr_access
+                ),
+                None => println!("        Design: USR_ACCESS {:08X}", d.usr_access),
+            }
+            println!("        USERCODE: {:08X}", d.usercode);
+            println!(
+                "        Boot status: {} (BOOTSTS {:08X}, STAT {:08X})",
+                d.boot_status(),
+                d.bootsts,
+                d.stat
+            );
+        }
+        Err(e) => println!("        Design: cannot read configuration registers ({e})"),
+    }
     if let Some(expected) = board.board {
         if xilinx::idcode_matches(idcode, expected.idcode) {
             println!("        IDCODE matches {}.", expected.name);

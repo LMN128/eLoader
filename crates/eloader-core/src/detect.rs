@@ -30,6 +30,8 @@ pub struct DetectedBoard {
     pub board: Option<&'static Board>,
     /// IDCODE read over JTAG (filled in by callers that probe the board, e.g. the GUI).
     pub jtag_idcode: Option<std::result::Result<u32, String>>,
+    /// Running design (USERCODE, USR_ACCESS, …), filled in together with `jtag_idcode`.
+    pub design: Option<crate::xilinx::DesignInfo>,
     #[serde(skip)]
     pub jtag_channel: ChannelInfo,
     #[serde(skip)]
@@ -103,6 +105,7 @@ pub fn detect_boards(read_eeprom: bool) -> Result<Vec<DetectedBoard>> {
             description,
             in_use: a.in_use,
             jtag_idcode: None,
+            design: None,
             jtag_channel: a,
             uart_channel: b,
         });
@@ -134,6 +137,18 @@ pub fn select<'a>(boards: &'a [DetectedBoard], device: &str) -> Result<&'a Detec
 pub fn probe_idcode(board: &DetectedBoard) -> Result<u32> {
     let mut jtag = open_jtag(board, 1_000_000)?;
     Ok(jtag.read_idcode()?)
+}
+
+/// Read the IDCODE and the running design information (USERCODE, USR_ACCESS, status).
+/// Non-destructive: only the TAP and configuration registers are read.
+pub fn probe(board: &DetectedBoard) -> Result<(u32, Option<crate::xilinx::DesignInfo>)> {
+    let mut jtag = open_jtag(board, 1_000_000)?;
+    let idcode = jtag.read_idcode()?;
+    if idcode == 0 || idcode == 0xFFFF_FFFF {
+        return Ok((idcode, None));
+    }
+    let design = crate::xilinx::read_design_info(&mut jtag).ok();
+    Ok((idcode, design))
 }
 
 /// Open the JTAG channel of a board in MPSSE mode.

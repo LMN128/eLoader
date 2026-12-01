@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui;
 use eloader_core::bitfile::{BitHeader, Bitstream, normalize_part};
-use eloader_core::{DetectedBoard, detect_boards, open_jtag, ops, probe_idcode, xilinx};
+use eloader_core::{DetectedBoard, detect_boards, open_jtag, ops, probe, xilinx};
 
 use crate::VERSION;
 use crate::settings::{SLOT_COUNT, Settings, Slot, WindowGeometry};
@@ -102,6 +102,8 @@ struct LoaderApp {
     last_result: Option<(bool, String, Instant)>,
     busy: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
+    /// Ask the detection thread to read IDCODE / design info again (after a job).
+    reprobe: Arc<AtomicBool>,
     confirm_erase: bool,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
@@ -131,6 +133,7 @@ impl LoaderApp {
             last_result: None,
             busy: Arc::new(AtomicBool::new(false)),
             cancel: Arc::new(AtomicBool::new(false)),
+            reprobe: Arc::new(AtomicBool::new(false)),
             confirm_erase: false,
             tx,
             rx,
@@ -150,9 +153,11 @@ impl LoaderApp {
         let boards = self.boards.clone();
         let error = self.detect_error.clone();
         let busy = self.busy.clone();
+        let reprobe = self.reprobe.clone();
         std::thread::spawn(move || {
             let mut manufacturers: HashMap<String, Option<String>> = HashMap::new();
-            let mut idcodes: HashMap<String, Result<u32, String>> = HashMap::new();
+            let mut idcodes: HashMap<String, Result<(u32, Option<xilinx::DesignInfo>), String>> =
+                HashMap::new();
             let mut last_keys: Vec<String> = Vec::new();
             loop {
                 if !busy.load(Ordering::Relaxed) {
@@ -176,6 +181,9 @@ impl LoaderApp {
                             // Forget boards that were unplugged, so they are probed again on reconnect.
                             manufacturers.retain(|k, _| keys.contains(k));
                             idcodes.retain(|k, _| keys.contains(k));
+                            if reprobe.swap(false, Ordering::Relaxed) {
+                                idcodes.clear();
+                            }
                             for (b, k) in found.iter_mut().zip(&keys) {
                                 b.manufacturer = manufacturers.get(k).cloned().flatten();
                                 // Read the real FPGA IDCODE once per connection.
@@ -183,11 +191,18 @@ impl LoaderApp {
                                     && !b.in_use
                                     && !busy.load(Ordering::Relaxed)
                                 {
-                                    let result = probe_idcode(b).map_err(|e| e.to_string());
+                                    let result = probe(b).map_err(|e| e.to_string());
                                     idcodes.insert(k.clone(), result);
                                     ctx.request_repaint();
                                 }
-                                b.jtag_idcode = idcodes.get(k).cloned();
+                                match idcodes.get(k) {
+                                    Some(Ok((id, design))) => {
+                                        b.jtag_idcode = Some(Ok(*id));
+                                        b.design = *design;
+                                    }
+                                    Some(Err(e)) => b.jtag_idcode = Some(Err(e.clone())),
+                                    None => {}
+                                }
                             }
                             *error.lock().unwrap() = None;
                             if keys != last_keys {
@@ -362,6 +377,7 @@ impl LoaderApp {
                 Msg::Finished(result) => {
                     self.progress = None;
                     self.busy.store(false, Ordering::Relaxed);
+                    self.reprobe.store(true, Ordering::Relaxed);
                     match result {
                         Ok(text) => {
                             self.last_result = Some((true, text.clone(), Instant::now()));
@@ -1168,6 +1184,11 @@ fn board_card(
                             }
                         }
                         ui.end_row();
+                        if b.jtag_idcode.as_ref().is_some_and(|r| r.is_ok()) {
+                            ui.weak("Design");
+                            design_row(ui, b.design.as_ref(), &visuals);
+                            ui.end_row();
+                        }
                     });
             });
         });
@@ -1177,6 +1198,40 @@ fn board_card(
         egui::Sense::click(),
     )
     .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// "Design" row of a board card: build time (USR_ACCESS), USERCODE, boot status.
+fn design_row(ui: &mut egui::Ui, design: Option<&xilinx::DesignInfo>, visuals: &egui::Visuals) {
+    let Some(d) = design else {
+        ui.weak("not read");
+        return;
+    };
+    if !d.done {
+        ui.colored_label(visuals.warn_fg_color, "FPGA not configured");
+        return;
+    }
+    let mut text = match d.timestamp() {
+        Some(t) => format!("built {t}"),
+        None => format!("USR_ACCESS {:08X}", d.usr_access),
+    };
+    if d.usercode != 0xFFFF_FFFF {
+        text.push_str(&format!(" · USERCODE {:08X}", d.usercode));
+    }
+    let details = format!(
+        "USR_ACCESS {:08X}\nUSERCODE {:08X}\nSTAT {:08X}\nBOOTSTS {:08X} ({})",
+        d.usr_access,
+        d.usercode,
+        d.stat,
+        d.bootsts,
+        d.boot_status()
+    );
+    ui.horizontal(|ui| {
+        ui.monospace(text).on_hover_text(details);
+        let status = d.boot_status();
+        if status != "OK" {
+            ui.colored_label(visuals.warn_fg_color, format!("⚠ boot: {status}"));
+        }
+    });
 }
 
 fn format_size(bytes: u64) -> String {
