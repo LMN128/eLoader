@@ -18,16 +18,18 @@ Alchitry Loader / Alchitry Labs V2, ale jde o samostatný přepis v Rustu.
 | Alchitry Au+ | xc7a100t-1 ftg256 | 13631093 | `Alchitry Au+ A` *(ověřit)* | ověřit | `au_plus` |
 | Alchitry Au V2 35T | xc7a35t-2 ftg256 | 0362D093 | `Alchitry Au V2` | ověřit (Flash ID) | `a35t` |
 | Alchitry Au V2 50T | xc7a50t-2 ftg256 | 0362C093 | `Alchitry Au V2 50T` | ověřit | `a50t` |
-| Alchitry Pt V2 100T | xc7a100t-2 fgg484 | 13631093 | `Alchitry Pt V2` | ověřit | `a100t_484` |
+| Alchitry Pt V2 100T | xc7a100t-2 fgg484 | 13631093 | `Alchitry Pt V2` | ověřit | `a100t_484` (sdílený s RetroCoreX) |
 | Alchitry Pt V2 200T | xc7a200t-2 fbg484 | 13636093 | `Alchitry Pt V2 200T` | ověřit | `a200t_484` |
 | 8BC MB03+ Ultimate | xc7s50-1 fgga484 | 0362F093 *(ověřit na HW)* | `MB03+ Ultimate A` | SST26 | `mb03u` |
-| 8BC RetroCoreX | xc7a100t *(pouzdro / speed grade doplnit)* | 13631093 | *(doplnit – vlastní popis v EEPROM)* | stejná jako ostatní moduly | dle pouzdra a zapojení flash |
+| 8BC RetroCoreX | xc7a100t-1 fgg484 | 13631093 | *(doplnit – vlastní popis v EEPROM)* | stejná jako Pt V2 | `a100t_484` (sdílený s Pt V2) |
 
 - IDCODE se porovnává s maskou `0FFFFFFF` (horní 4 bity = revize křemíku).
 - Shodné IDCODE (Au / Au V2 35T; Au+ / Pt V2 100T / RetroCoreX) se rozliší jen podle FTDI popisu.
 - Na interface A je JTAG (MPSSE), na interface B UART.
 - Seznam desek je **datový** (tabulka v kódu, později i externí soubor `boards.toml`), aby šlo
   přidat eLeMeNt HW bez zásahu do logiky.
+- RetroCoreX má flash zapojenou stejně jako Pt V2 100T → společný bridge `a100t_484`, syntetizovaný pro speed grade **-1**
+  (nejpomalejší), takže běží na -1 i -2.
 - Mimo rozsah v1: Alchitry Cu (iCE40), eLeMeNt HW (doplní se, až bude známé).
 
 ### 2.2 Identifikace desky
@@ -56,6 +58,7 @@ Alchitry Loader / Alchitry Labs V2, ale jde o samostatný přepis v Rustu.
 | Sériový monitor | ✔ | ✔ | Interface B, volitelná rychlost, text / hex, uložení logu |
 | Vstupní formáty `.bit` i `.bin` | ✔ | ✔ | Pro všechny operace (RAM, Flash, Verify). U `.bit` se načte hlavička (design, part, datum) a zobrazí se, data se převedou na raw bitstream; `.bin` se použije přímo |
 | Log + průběh | ✔ | ✔ | CLI: progress bar, `--json` pro strojový výstup |
+| Sloty souborů (až 8) | ✔ | ✔ | Viz 4.3 |
 
 ## 3. Architektura
 
@@ -106,12 +109,13 @@ eLoader/
 eloader                         # spustí GUI
 eloader list [--json]           # seznam desek: index, typ, sériové číslo, backend
 eloader info                    # IDCODE, Flash ID, velikost flash, verze bridge
-eloader ram    <soubor.bin|.bit>
-eloader flash  <soubor.bin|.bit> [--no-verify]
-eloader verify <soubor.bin|.bit>
+eloader ram    <soubor.bin|.bit> | --slot <n>
+eloader flash  <soubor.bin|.bit> | --slot <n> [--no-verify]
+eloader verify <soubor.bin|.bit> | --slot <n>
 eloader erase
 eloader read   <výstup.bin> [--size <bajty>]
 eloader serial [--baud 115200] [--hex] [--log <soubor>]
+eloader slots  [set <n> <cesta> [--name <text>] | clear <n>]
 eloader udev   install|print     # jen Linux
 
 Společné volby:
@@ -132,11 +136,24 @@ Návratové kódy: 0 OK, 1 obecná chyba, 2 deska nenalezena, 3 nesouhlasí IDCO
 - **Hlavní okno**: výběr desky (rozbalovací seznam, automatické obnovení), výběr souboru (dialog + drag&drop,
   poslední soubory), tlačítka *Program RAM*, *Program Flash*, *Verify*, *Erase*, zaškrtávátko *Ověřit po zápisu*,
   průběh, tlačítko *Zrušit*, panel logu.
+- Výběr souboru probíhá přes **sloty souborů** (kap. 4.3).
 - **Záložka Sériový monitor**: port dle vybrané desky, rychlost, text/hex, odeslání řádku, vymazání, uložení.
 - **Nastavení**: světlý/tmavý motiv, měřítko UI, výchozí backend. Ukládá se do konfiguračního
   souboru uživatele (`%APPDATA%`, `~/.config`, `~/Library/Application Support`).
 - **O aplikaci**: verze, licence GPL-3.0, poděkování Alchitry (MIT/GPL kód), odkaz na zdrojové kódy.
 - Při chybějícím přístupu k USB (Linux) dialog s nabídkou instalace udev pravidla.
+
+### 4.3 Sloty souborů
+
+- Až **8 slotů**, každý = cesta k `.bit`/`.bin` + volitelný krátký název (např. „Core 1.4 release“).
+- V GUI seznam 8 řádků s přepínačem (radio button): jedním kliknutím se vybere slot, který použijí tlačítka
+  *Program RAM / Flash / Verify*. U každého slotu tlačítko pro výběr souboru (i drag&drop na řádek) a vymazání.
+- U slotu se zobrazí: název souboru, velikost, datum změny, u `.bit` part a design z hlavičky; varování, pokud soubor
+  neexistuje nebo jeho part neodpovídá vybrané desce.
+- Sloty a vybraný slot se ukládají do nastavení a po spuštění se obnoví.
+- Soubor se načítá vždy znovu při spuštění operace (aktuální build z Vivada bez nového výběru).
+- CLI: `eloader flash --slot <1-8>` (stejně `ram`, `verify`); `eloader slots` vypíše sloty,
+  `eloader slots set <n> <cesta> [--name <text>]`, `eloader slots clear <n>`.
 
 ## 5. Bridge bitstream
 
@@ -198,7 +215,7 @@ Vlastní bridge (Vivado 2026.1) odvozený z `au-bridge` / `mb-bridge` (MIT). Det
 ## 10. Otevřené otázky
 
 - Přesné FTDI popisy a typy flash Alchitry desek (ověřit na HW / v EEPROM).
-- RetroCoreX: pouzdro a speed grade XC7A100T, popis v EEPROM FTDI, zapojení flash (shodné s Au+ / Pt V2?).
+- RetroCoreX: přesný popis produktu v EEPROM FTDI.
 - IDCODE MB03+ Ultimate na HW.
 - Inspirace / reference: projekt *openFPGALoader* (spiOverJtag bridge pro mnoho FPGA) – prověřit licenci a použitelnost.
 
