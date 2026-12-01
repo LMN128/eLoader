@@ -1,6 +1,6 @@
 # eLeMeNt Loader
 
-Portable loader for Alchitry and 8BC FPGA boards (Au, Au+, Au V2, Pt V2, MB03+ Ultimate, RetroCoreX):
+Loader for eLeMeNt and Alchitry boards (Au, Au+, Au V2, Pt V2, MB03+ Ultimate, RetroCoreX):
 program RAM, program / erase / verify SPI flash and a serial monitor, as a single executable (GUI + CLI).
 
 **Status:** early development – Windows x64 test builds (GUI, RAM and flash programming, verify, erase). See [docs/SPEC.md](docs/SPEC.md).

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (c) 2026 8BC
+// Copyright (c) 2026 Jan Kucera / LMN128
 //
 //! User settings (file slots, theme, …) stored as JSON next to the executable.
 

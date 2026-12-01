@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (c) 2026 8BC
+// Copyright (c) 2026 Jan Kucera / LMN128
 //
 //! Graphical user interface (egui / eframe), SPEC 4.2 and 4.3.
 
@@ -862,15 +862,12 @@ impl LoaderApp {
             .collapsible(false)
             .show(ctx, |ui| {
                 ui.heading(format!("eLeMeNt Loader {VERSION}"));
-                ui.label("Loader for eLeMeNt FPGA and Alchitry boards.");
+                ui.label("Loader for eLeMeNt and Alchitry boards.");
                 ui.add_space(6.0);
                 egui::Grid::new("about")
                     .num_columns(2)
                     .spacing([12.0, 4.0])
                     .show(ui, |ui| {
-                        ui.weak("Project");
-                        ui.label("eLeMeNt FPGA");
-                        ui.end_row();
                         ui.weak("Author");
                         ui.label("Jan Kucera / LMN128");
                         ui.end_row();

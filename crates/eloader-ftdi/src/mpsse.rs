@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (c) 2026 8BC
+// Copyright (c) 2026 Jan Kucera / LMN128
 //
 //! MPSSE engine helpers for FT2232H (see FTDI AN_108 "Command Processor for MPSSE").
 

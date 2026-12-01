@@ -4,7 +4,7 @@ Status: **draft for review** · 2026-12-01 · Repository: https://github.com/LMN
 
 ## 1. Goal
 
-A portable, cross-platform application (GUI + CLI) for loading bitstreams into Alchitry and 8BC FPGA boards
+A portable, cross-platform application (GUI + CLI) for loading bitstreams into eLeMeNt and Alchitry boards
 over FTDI JTAG: program RAM, program SPI flash, erase and verify flash, plus a serial monitor. It builds on
 Alchitry Loader / Alchitry Labs V2 but is an independent rewrite in Rust.
 
@@ -60,9 +60,9 @@ Each detected board is shown (GUI and CLI `list`) as:
 e.g.
 
 ```
-8BC
+LMN128
     MB03+ Ultimate
-        MB03U0001
+        LMN128-050
 ```
 
 The values come from the FTDI EEPROM (Manufacturer, Description, SerialNumber), without the D2XX channel suffix.

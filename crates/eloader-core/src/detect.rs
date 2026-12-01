@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (c) 2026 8BC
+// Copyright (c) 2026 Jan Kucera / LMN128
 //
 //! Board detection (docs/SPEC.md, sections 2.2 and 2.3).
 

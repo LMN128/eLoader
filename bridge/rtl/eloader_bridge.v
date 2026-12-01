@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (c) 2026 8BC
+// Copyright (c) 2026 Jan Kucera / LMN128
 //
 // eLeMeNt Loader JTAG-to-SPI flash bridge for Xilinx 7-series FPGAs.
 //

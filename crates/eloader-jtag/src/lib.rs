@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (c) 2026 8BC
+// Copyright (c) 2026 Jan Kucera / LMN128
 //
 //! JTAG TAP driver on top of an FTDI MPSSE port (IEEE 1149.1 state machine).
 

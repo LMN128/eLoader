@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# Copyright (c) 2026 8BC
+# Copyright (c) 2026 Jan Kucera / LMN128
 #
 # Builds the eLeMeNt Loader bridge bitstreams (Vivado 2026.1, batch mode).
 #
@@ -47,7 +47,7 @@ proc find_pin {pattern} {
     return [lindex $pins 0]
 }
 
-# Vivado helper processes fail on paths with spaces (e.g. "OneDrive - 8BC.COM"),
+# Vivado helper processes fail on paths with spaces (e.g. "OneDrive - Company"),
 # so every variant is built in a temporary folder without spaces and the results
 # are copied back to bridge/build/<variant> and bridge/bin.
 proc work_root {} {

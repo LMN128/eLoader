@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (c) 2026 8BC
+// Copyright (c) 2026 Jan Kucera / LMN128
 //
 //! eLeMeNt Loader command line interface.
 
@@ -19,7 +19,7 @@ mod settings;
 
 const VERSION: &str = env!("ELOADER_VERSION");
 
-/// eLeMeNt Loader - load bitstreams into Alchitry and 8BC FPGA boards.
+/// eLeMeNt Loader - load bitstreams into eLeMeNt and Alchitry boards.
 #[derive(Parser)]
 #[command(name = "eloader", version = VERSION, about, long_about = None)]
 struct Cli {
