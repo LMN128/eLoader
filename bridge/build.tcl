@@ -99,7 +99,11 @@ proc build_variant {name part make_project} {
     read_xdc [list $xdc]
 
     # ---- implementation
-    opt_design
+    # opt_design fails in Vivado 2026.1 with an empty "Synth 20-411" on this tiny design;
+    # it is not needed (47 cells), so a failure is reported and the flow continues.
+    if {[catch {opt_design} err]} {
+        puts "WARNING: opt_design failed ($err) - continuing without logic optimization"
+    }
     place_design
     route_design
     report_utilization -file [file join $work utilization.rpt]
