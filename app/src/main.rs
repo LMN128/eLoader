@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 8BC
+//
+//! eLeMeNt Loader command line interface.
+
+use std::process::ExitCode;
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use eloader_core::{DetectedBoard, Error, detect_boards, open_jtag, select, xilinx};
+use eloader_ftdi::d2xx::D2xx;
+
+const VERSION: &str = env!("ELOADER_VERSION");
+
+/// eLeMeNt Loader - load bitstreams into Alchitry and 8BC FPGA boards.
+#[derive(Parser)]
+#[command(name = "eloader", version = VERSION, about, long_about = None)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// List connected boards.
+    List {
+        /// Machine-readable JSON output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show board details and read the FPGA IDCODE over JTAG.
+    Info {
+        /// Board index or serial number.
+        #[arg(short, long, default_value = "0")]
+        device: String,
+        /// JTAG clock in Hz.
+        #[arg(long, default_value_t = 1_000_000)]
+        freq: u32,
+    },
+}
+
+/// Exit codes (docs/SPEC.md, 4.1).
+mod exit {
+    pub const ERROR: u8 = 1;
+    pub const NOT_FOUND: u8 = 2;
+    pub const MISMATCH: u8 = 3;
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let result = match cli.command {
+        None => {
+            // The GUI is not implemented yet (phase C).
+            use clap::CommandFactory;
+            let _ = Cli::command().print_help();
+            println!();
+            pause_if_started_from_explorer();
+            return ExitCode::SUCCESS;
+        }
+        Some(Command::List { json }) => cmd_list(json),
+        Some(Command::Info { device, freq }) => cmd_info(&device, freq),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("Error: {e:#}");
+            let code = match e.downcast_ref::<Error>() {
+                Some(Error::NoBoard | Error::BoardNotFound(_)) => exit::NOT_FOUND,
+                Some(Error::IdcodeMismatch { .. }) => exit::MISMATCH,
+                _ => exit::ERROR,
+            };
+            ExitCode::from(code)
+        }
+    }
+}
+
+fn print_board(b: &DetectedBoard) {
+    println!(
+        "[{}] {}",
+        b.index,
+        b.manufacturer
+            .as_deref()
+            .unwrap_or("(manufacturer unavailable)")
+    );
+    println!("        {}", b.description);
+    println!(
+        "            {}",
+        if b.serial.is_empty() {
+            "(no serial number)"
+        } else {
+            &b.serial
+        }
+    );
+    let mut status = format!("        Board: {}", b.board_name());
+    if let Some(board) = b.board {
+        status.push_str(&format!(" ({})", board.fpga));
+    }
+    if b.in_use {
+        status.push_str("  [in use by another application]");
+    }
+    println!("{status}");
+}
+
+fn cmd_list(json: bool) -> Result<()> {
+    let boards = detect_boards(true)?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&boards)?);
+        return Ok(());
+    }
+    if boards.is_empty() {
+        println!("No boards found.");
+        return Ok(());
+    }
+    for (i, b) in boards.iter().enumerate() {
+        if i > 0 {
+            println!();
+        }
+        print_board(b);
+    }
+    Ok(())
+}
+
+fn cmd_info(device: &str, freq: u32) -> Result<()> {
+    let d2xx = D2xx::get()?;
+    println!(
+        "D2XX library: {} (version {})",
+        d2xx.path(),
+        d2xx.library_version().unwrap_or_else(|| "unknown".into())
+    );
+    let boards = detect_boards(true)?;
+    let board = select(&boards, device)?;
+    print_board(board);
+
+    let mut jtag = open_jtag(board, freq).context("cannot open JTAG channel")?;
+    let idcode = jtag.read_idcode().context("cannot read IDCODE")?;
+    println!(
+        "        JTAG clock: {:.3} MHz",
+        jtag.frequency() as f64 / 1e6
+    );
+    println!(
+        "        IDCODE: {idcode:08X} ({}, revision {})",
+        xilinx::part_name(idcode),
+        xilinx::revision(idcode)
+    );
+    if idcode == 0 || idcode == 0xFFFF_FFFF {
+        anyhow::bail!("no JTAG device responded (IDCODE {idcode:08X})");
+    }
+    if let Some(expected) = board.board {
+        if xilinx::idcode_matches(idcode, expected.idcode) {
+            println!("        IDCODE matches {}.", expected.name);
+        } else {
+            return Err(Error::IdcodeMismatch {
+                expected: expected.idcode,
+                expected_part: xilinx::part_name(expected.idcode),
+                read: idcode,
+                read_part: xilinx::part_name(idcode),
+            }
+            .into());
+        }
+    }
+    Ok(())
+}
+
+/// Keep the console window open when the exe was double-clicked in Explorer.
+fn pause_if_started_from_explorer() {
+    #[cfg(windows)]
+    {
+        if std::env::args().len() <= 1 {
+            println!("Press Enter to exit...");
+            let mut s = String::new();
+            let _ = std::io::stdin().read_line(&mut s);
+        }
+    }
+}

@@ -92,3 +92,7 @@ $RECYCLE.BIN/
 *.tmp
 ~$*
 .~lock.*
+
+# ---------- Local sync / release output ----------
+.sync/
+/release/

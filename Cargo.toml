@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/eloader-ftdi", "crates/eloader-jtag", "crates/eloader-core", "app"]
+
+[workspace.package]
+# The application version is taken from the VERSION file (see app/build.rs).
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/LMN128/eLoader"
+authors = ["8BC"]
+
+[workspace.dependencies]
+thiserror = "2"
+libloading = "0.8"
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+codegen-units = 1

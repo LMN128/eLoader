@@ -1,225 +1,253 @@
-# eLeMeNt Loader – specifikace v1
+# eLeMeNt Loader – Specification v1
 
-Stav: **návrh k připomínkám** · 1. 12. 2026 · Repo: https://github.com/LMN128/eLoader
+Status: **draft for review** · 2026-12-01 · Repository: https://github.com/LMN128/eLoader
 
-## 1. Cíl
+## 1. Goal
 
-Přenosná multiplatformní aplikace (GUI + CLI) pro nahrávání bitstreamů do FPGA desek Alchitry a 8BC
-přes FTDI JTAG: do RAM, do SPI flash, mazání a ověření flash a sériový monitor. Navazuje na
-Alchitry Loader / Alchitry Labs V2, ale jde o samostatný přepis v Rustu.
+A portable, cross-platform application (GUI + CLI) for loading bitstreams into Alchitry and 8BC FPGA boards
+over FTDI JTAG: program RAM, program SPI flash, erase and verify flash, plus a serial monitor. It builds on
+Alchitry Loader / Alchitry Labs V2 but is an independent rewrite in Rust.
 
-## 2. Rozsah v1
+## 2. Scope of v1
 
-### 2.1 Podporované desky
+### 2.1 Supported boards
 
-| Deska | FPGA | IDCODE | FTDI popis (interface A) | Flash | Bridge |
+| Board | FPGA | IDCODE | FTDI product description | Flash | Bridge |
 |---|---|---|---|---|---|
-| Alchitry Au | xc7a35t-1 ftg256 | 0362D093 | `Alchitry Au A` *(ověřit)* | ověřit | `au` |
-| Alchitry Au+ | xc7a100t-1 ftg256 | 13631093 | `Alchitry Au+ A` *(ověřit)* | ověřit | `au_plus` |
-| Alchitry Au V2 35T | xc7a35t-2 ftg256 | 0362D093 | `Alchitry Au V2` | ověřit (Flash ID) | `a35t` |
-| Alchitry Au V2 50T | xc7a50t-2 ftg256 | 0362C093 | `Alchitry Au V2 50T` | ověřit | `a50t` |
-| Alchitry Pt V2 100T | xc7a100t-2 fgg484 | 13631093 | `Alchitry Pt V2` | ověřit | `a100t_484` (sdílený s RetroCoreX) |
-| Alchitry Pt V2 200T | xc7a200t-2 fbg484 | 13636093 | `Alchitry Pt V2 200T` | ověřit | `a200t_484` |
-| 8BC MB03+ Ultimate | xc7s50-1 fgga484 | 0362F093 *(ověřit na HW)* | `MB03+ Ultimate A` | SST26 | `mb03u` |
-| 8BC RetroCoreX | xc7a100t-1 fgg484 | 13631093 | *(doplnit – vlastní popis v EEPROM)* | stejná jako Pt V2 | `a100t_484` (sdílený s Pt V2) |
+| Alchitry Au | xc7a35t-1 ftg256 | 0362D093 | `Alchitry Au` | verify | `au` |
+| Alchitry Au+ | xc7a100t-1 ftg256 | 13631093 | `Alchitry Au+` | verify | `au_plus` |
+| Alchitry Au V2 35T | xc7a35t-2 ftg256 | 0362D093 | `Alchitry Au V2` | verify (Flash ID) | `a35t` |
+| Alchitry Au V2 50T | xc7a50t-2 ftg256 | 0362C093 | `Alchitry Au V2 50T` | verify | `a50t` |
+| Alchitry Pt V2 100T | xc7a100t-2 fgg484 | 13631093 | `Alchitry Pt V2` | verify | `a100t_484` (shared with RetroCoreX) |
+| Alchitry Pt V2 200T | xc7a200t-2 fbg484 | 13636093 | `Alchitry Pt V2 200T` | verify | `a200t_484` |
+| 8BC MB03+ Ultimate | xc7s50-1 fgga484 | 0362F093 *(verify on HW)* | `MB03+ Ultimate` | SST26 | `mb03u` |
+| 8BC RetroCoreX | xc7a100t-1 fgg484 | 13631093 | *(TBD – own EEPROM description)* | same as Pt V2 | `a100t_484` (shared with Pt V2) |
 
-- IDCODE se porovnává s maskou `0FFFFFFF` (horní 4 bity = revize křemíku).
-- Shodné IDCODE (Au / Au V2 35T; Au+ / Pt V2 100T / RetroCoreX) se rozliší jen podle FTDI popisu.
-- Na interface A je JTAG (MPSSE), na interface B UART.
-- Seznam desek je **datový** (tabulka v kódu, později i externí soubor `boards.toml`), aby šlo
-  přidat eLeMeNt HW bez zásahu do logiky.
-- RetroCoreX má flash zapojenou stejně jako Pt V2 100T → společný bridge `a100t_484`, syntetizovaný pro speed grade **-1**
-  (nejpomalejší), takže běží na -1 i -2.
-- Mimo rozsah v1: Alchitry Cu (iCE40), eLeMeNt HW (doplní se, až bude známé).
+- The IDCODE is compared using the mask `0FFFFFFF` (the upper 4 bits are the silicon revision).
+- Boards sharing an IDCODE (Au / Au V2 35T; Au+ / Pt V2 100T / RetroCoreX) are told apart by the FTDI description only.
+- Interface A of the FT2232H is JTAG (MPSSE), interface B is the UART.
+- The board list is **data driven** (a table in code, later also an external `boards.toml`), so eLeMeNt HW can be
+  added without changing the logic.
+- RetroCoreX has the flash wired the same way as Pt V2 100T → shared bridge `a100t_484`, synthesized for speed
+  grade **-1** (the slowest), so it runs on both -1 and -2 parts.
+- Out of scope for v1: Alchitry Cu (iCE40), eLeMeNt HW (added once known).
 
-### 2.2 Identifikace desky
+### 2.2 Board identification
 
-1. **USB výčet**: VID/PID (FT2232H `0403:6010`) a popis produktu z EEPROM FTDI → typ desky z tabulky.
-   D2XX přidává k popisu písmeno kanálu (` A` / ` B`), libusb/nusb ne – porovnává se bez přípony.
-2. **JTAG IDCODE**: ověřuje se **před každou operací** (RAM, Flash, Verify, Erase, Read) s maskou `0FFFFFFF`.
-   Při nesouladu operace skončí chybou (návratový kód 3).
-3. **Flash JEDEC ID** po nahrání bridge → typ a velikost flash.
-4. **Hlavička `.bit`**: obsahuje cílový part (např. `7a100tfgg484`) → porovnání s deskou (zachytí i rozdíl pouzdra,
-   který IDCODE nepozná). Při nesouladu chyba, potlačitelné volbou `--force`.
-- Neznámá deska (prázdná / cizí EEPROM): zobrazí se jako *Unknown board* s FPGA zjištěným z IDCODE; povolen jen RAM load.
-  Volbou `--board <typ>` lze typ vynutit (IDCODE se i tak ověří).
+1. **USB enumeration**: VID/PID (FT2232H `0403:6010`) and the product description from the FTDI EEPROM → board
+   type from the table. D2XX appends the channel letter to the description (` A` / ` B`) and to the serial number
+   (`A` / `B`); USB (nusb) does not – comparison is done without the suffix.
+2. **JTAG IDCODE**: checked **before every operation** (RAM, Flash, Verify, Erase, Read) with mask `0FFFFFFF`.
+   On mismatch the operation fails (exit code 3).
+3. **Flash JEDEC ID** after the bridge is loaded → flash type and size.
+4. **`.bit` header**: contains the target part (e.g. `7a100tfgg484`) → compared with the board (also catches a
+   package mismatch, which the IDCODE cannot detect). A mismatch is an error, can be overridden with `--force`.
+- Unknown board (blank / foreign EEPROM): shown as *Unknown board* with the FPGA detected from the IDCODE; only RAM
+  loading is allowed. `--board <type>` forces a board type (the IDCODE is still checked).
 
-### 2.3 Funkce
+### 2.3 Board display
 
-| Funkce | GUI | CLI | Pozn. |
+Each detected board is shown (GUI and CLI `list`) as:
+
+```
+<Manufacturer>
+    <Product description>
+        <Serial number>
+```
+
+e.g.
+
+```
+8BC
+    MB03+ Ultimate
+        MB03U0001
+```
+
+The values come from the FTDI EEPROM (Manufacturer, Description, SerialNumber), without the D2XX channel suffix.
+Below that the detected board type and, after the first JTAG access, the FPGA (IDCODE) are shown.
+
+### 2.4 Features
+
+| Feature | GUI | CLI | Notes |
 |---|---|---|---|
-| Detekce připojených desek (typ, sériové číslo, index) | ✔ | ✔ | Automatické obnovení při připojení / odpojení |
-| Program RAM (dočasně) | ✔ | ✔ | JTAG CFG_IN dle UG470 |
-| Program Flash (trvale) | ✔ | ✔ | Přes bridge; maže se jen potřebný rozsah (4K sektory) |
-| Erase Flash | ✔ | ✔ | Celá flash |
-| Verify Flash | ✔ | ✔ | Zpětné čtení a porovnání; volitelně automaticky po zápisu (výchozí: zapnuto) |
-| Read Flash do souboru | – | ✔ | Záloha / diagnostika |
-| Info (IDCODE, Flash JEDEC ID, verze bridge) | ✔ | ✔ | |
-| Sériový monitor | ✔ | ✔ | Interface B, volitelná rychlost, text / hex, uložení logu |
-| Vstupní formáty `.bit` i `.bin` | ✔ | ✔ | Pro všechny operace (RAM, Flash, Verify). U `.bit` se načte hlavička (design, part, datum) a zobrazí se, data se převedou na raw bitstream; `.bin` se použije přímo |
-| Log + průběh | ✔ | ✔ | CLI: progress bar, `--json` pro strojový výstup |
-| Sloty souborů (až 8) | ✔ | ✔ | Viz 4.3 |
+| Detect connected boards (manufacturer, description, serial number, index) | ✔ | ✔ | Auto refresh on plug / unplug |
+| Program RAM (volatile) | ✔ | ✔ | JTAG CFG_IN per UG470 |
+| Program Flash (persistent) | ✔ | ✔ | Through the bridge; only the required range is erased (4 KB sectors) |
+| Erase Flash | ✔ | ✔ | Whole flash |
+| Verify Flash | ✔ | ✔ | Read back and compare; optionally automatic after programming (default: on) |
+| Read Flash to file | – | ✔ | Backup / diagnostics |
+| Info (IDCODE, flash JEDEC ID, bridge version) | ✔ | ✔ | |
+| Serial monitor | ✔ | ✔ | Interface B, selectable baud rate, text / hex, save log |
+| Input formats `.bit` and `.bin` | ✔ | ✔ | For all operations (RAM, Flash, Verify). For `.bit` the header (design, part, date) is parsed and shown and the payload is extracted; `.bin` is used as is |
+| Log + progress | ✔ | ✔ | CLI: progress bar, `--json` for machine-readable output |
+| File slots (up to 8) | ✔ | ✔ | See 4.3 |
 
-## 3. Architektura
+## 3. Architecture
 
-Rust workspace, edice 2024, jeden výsledný binární soubor `eloader` (bez argumentů GUI, s argumenty CLI).
+Rust workspace, edition 2024, a single binary `eloader` (no arguments → GUI, with arguments → CLI).
 
 ```
 eLoader/
 ├─ crates/
-│  ├─ eloader-ftdi/     # FTDI MPSSE, backendy: D2XX (dynamicky), nusb (USB přímo)
-│  ├─ eloader-jtag/     # TAP state machine, shift IR/DR, frekvence, scan chain
-│  ├─ eloader-core/     # desky, Xilinx 7-series konfigurace, bridge protokol, flash, verify, .bit parser
-│  └─ eloader-serial/   # sériový monitor (crate serialport)
-├─ app/                 # binárka eloader: CLI (clap) + GUI (eframe/egui)
-├─ bridge/              # zdroje bridge bitstreamu (Verilog, XDC, Tcl), bin/ s hotovými bitstreamy
-├─ dist/                # udev pravidlo, ikony, Info.plist, skripty balení
+│  ├─ eloader-ftdi/     # FTDI access + MPSSE; backends: D2XX (loaded at runtime), nusb (direct USB)
+│  ├─ eloader-jtag/     # TAP state machine, shift IR/DR, clock frequency
+│  ├─ eloader-core/     # boards, Xilinx 7-series configuration, bridge protocol, flash, verify, .bit parser
+│  └─ eloader-serial/   # serial monitor (serialport crate)
+├─ app/                 # eloader binary: CLI (clap) + GUI (eframe/egui)
+├─ bridge/              # bridge bitstream sources (Verilog, XDC, Tcl); bin/ with prebuilt bitstreams
+├─ dist/                # udev rule, icons, Info.plist, packaging scripts
+├─ third_party/         # redistributable FTDI D2XX binaries + licence
 ├─ docs/                # SPEC.md, BRIDGE.md, BUILD.md
-└─ .github/workflows/   # CI: testy + release build pro všechny platformy
+└─ .github/workflows/   # CI: tests + release builds
 ```
 
-### 3.1 Vrstvy
+### 3.1 Layers
 
 1. **Transport (`eloader-ftdi`)** – trait `FtdiPort` (write, read, purge, set_bitmode, latency, …).
-   - `D2xxPort`: `ftd2xx.dll` / `libftd2xx` načtená za běhu (`libloading`); výchozí na Windows.
-   - `UsbPort`: přímý přístup přes `nusb` (čistý Rust, bez libusb); výchozí na Linux a macOS.
-   - Volba `--backend d2xx|usb`, automatický fallback.
-   - Nad tím `Mpsse` (clock divider, TCK/TDI/TMS příkazy, bufferování).
-2. **JTAG (`eloader-jtag`)** – TAP stavy, `shift_ir`, `shift_dr` (s callbackem průběhu), `shift_*_with_check`.
-   Testovatelné proti mock transportu.
+   - `D2xxPort`: `ftd2xx.dll` / `libftd2xx` loaded at runtime (`libloading`); default on Windows.
+   - `UsbPort`: direct access via `nusb` (pure Rust, no libusb); default on Linux and macOS.
+   - `--backend d2xx|usb`, automatic fallback.
+   - On top of that `Mpsse` (clock divider, TCK/TDI/TMS commands, buffering).
+2. **JTAG (`eloader-jtag`)** – TAP states, `shift_ir`, `shift_dr` (with progress callback), checked shifts.
+   Testable against a mock transport.
 3. **Core (`eloader-core`)**
-   - `Board` (data z tabulky), detekce desek.
-   - `Xilinx7`: `program_ram(bitstream)` = JPROGRAM → ISC_NOOP (čekání na INIT) → CFG_IN → JSTART, kontrola stavu (DONE).
-   - `Bridge`: nahrání bridge bitstreamu (zabudovaný v binárce, `include_bytes!`) a protokol dle kap. 5.
-   - `Flash`: JEDEC ID → tabulka flash (velikost, sektor, zvláštnosti jako SST26 globální odemčení `ULBPR 0x98`).
-   - Operace jsou async-free (blokující) s průběhem přes callback a podporou zrušení (cancel token);
-     GUI je volá ve vlákně na pozadí.
-4. **App** – CLI a GUI nad stejným API core, sdílený logger.
+   - `Board` (table data), board detection.
+   - `Xilinx7`: `program_ram(bitstream)` = JPROGRAM → ISC_NOOP (wait for INIT) → CFG_IN → JSTART, status check (DONE).
+   - `Bridge`: loads the bridge bitstream (embedded in the binary, `include_bytes!`) and speaks the protocol in ch. 5.
+   - `Flash`: JEDEC ID → flash table (size, sector, quirks such as SST26 global unlock `ULBPR 0x98`).
+   - Operations are blocking, with a progress callback and cancellation (cancel token); the GUI runs them in a
+     background thread.
+4. **App** – CLI and GUI on top of the same core API, shared logger.
 
-### 3.2 Závislosti (návrh)
+### 3.2 Dependencies (proposed)
 
-`eframe`/`egui`, `rfd` (dialog souborů), `clap`, `indicatif`, `nusb`, `libloading`, `serialport`,
-`thiserror`/`anyhow`, `tracing`, `serde`/`toml`. Vše MIT/Apache-2.0 → kompatibilní s GPL-3.0.
+`eframe`/`egui`, `rfd` (file dialogs), `clap`, `indicatif`, `nusb`, `libloading`, `serialport`,
+`thiserror`/`anyhow`, `tracing`, `serde`/`toml`. All MIT/Apache-2.0 → compatible with GPL-3.0.
 
-## 4. Rozhraní
+## 4. User interface
+
+**Language: English only** (GUI, CLI output and error messages), no localization.
 
 ### 4.1 CLI
 
 ```
-eloader                         # spustí GUI
-eloader list [--json]           # seznam desek: index, typ, sériové číslo, backend
-eloader info                    # IDCODE, Flash ID, velikost flash, verze bridge
-eloader ram    <soubor.bin|.bit> | --slot <n>
-eloader flash  <soubor.bin|.bit> | --slot <n> [--no-verify]
-eloader verify <soubor.bin|.bit> | --slot <n>
+eloader                         # starts the GUI
+eloader list [--json]           # list boards: index, manufacturer, description, serial, board type
+eloader info                    # IDCODE, flash ID, flash size, bridge version
+eloader ram    <file.bin|.bit> | --slot <n>
+eloader flash  <file.bin|.bit> | --slot <n> [--no-verify]
+eloader verify <file.bin|.bit> | --slot <n>
 eloader erase
-eloader read   <výstup.bin> [--size <bajty>]
-eloader serial [--baud 115200] [--hex] [--log <soubor>]
-eloader slots  [set <n> <cesta> [--name <text>] | clear <n>]
-eloader udev   install|print     # jen Linux
+eloader read   <out.bin> [--size <bytes>]
+eloader serial [--baud 115200] [--hex] [--log <file>]
+eloader slots  [set <n> <path> [--name <text>] | clear <n>]
+eloader udev   install|print    # Linux only
 
-Společné volby:
-  -b, --board <typ>        vynutí typ desky (jinak autodetekce)
-  -d, --device <index|SN>  výběr desky, je-li jich víc (výchozí 0)
+Common options:
+  -b, --board <type>        force board type (otherwise auto-detect)
+  -d, --device <index|SN>   select a board when several are connected (default 0)
       --backend <d2xx|usb>
-      --freq <Hz>          JTAG frekvence (výchozí dle operace)
-      --json               strojově čitelný výstup
-      --force              ignoruje nesoulad partu v hlavičce .bit (IDCODE se ověřuje vždy)
+      --freq <Hz>           JTAG clock (default depends on the operation)
+      --json                machine-readable output
+      --force               ignore a part mismatch in the .bit header (the IDCODE is always checked)
   -v, --verbose / -q, --quiet
 ```
 
-Návratové kódy: 0 OK, 1 obecná chyba, 2 deska nenalezena, 3 nesouhlasí IDCODE / typ, 4 chyba verifikace, 5 zrušeno.
+Exit codes: 0 OK, 1 general error, 2 board not found, 3 IDCODE / board type mismatch, 4 verify failed, 5 cancelled.
 
 ### 4.2 GUI (egui)
 
-- **Jazyk: pouze angličtina** (GUI, CLI výpisy i chybové hlášky), bez lokalizace.
-- **Hlavní okno**: výběr desky (rozbalovací seznam, automatické obnovení), výběr souboru (dialog + drag&drop,
-  poslední soubory), tlačítka *Program RAM*, *Program Flash*, *Verify*, *Erase*, zaškrtávátko *Ověřit po zápisu*,
-  průběh, tlačítko *Zrušit*, panel logu.
-- Výběr souboru probíhá přes **sloty souborů** (kap. 4.3).
-- **Záložka Sériový monitor**: port dle vybrané desky, rychlost, text/hex, odeslání řádku, vymazání, uložení.
-- **Nastavení**: světlý/tmavý motiv, měřítko UI, výchozí backend. Ukládá se do konfiguračního
-  souboru uživatele (`%APPDATA%`, `~/.config`, `~/Library/Application Support`).
-- **O aplikaci**: verze, licence GPL-3.0, poděkování Alchitry (MIT/GPL kód), odkaz na zdrojové kódy.
-- Při chybějícím přístupu k USB (Linux) dialog s nabídkou instalace udev pravidla.
+- **Main window**: board list (auto refresh, display per 2.3), file slots (4.3), buttons *Program RAM*,
+  *Program Flash*, *Verify*, *Erase*, checkbox *Verify after programming*, progress bar, *Cancel* button, log panel.
+- **Serial monitor tab**: port of the selected board, baud rate, text/hex, send line, clear, save.
+- **Settings**: light/dark theme, UI scale, default backend. Stored in the user config file
+  (`%APPDATA%`, `~/.config`, `~/Library/Application Support`).
+- **About**: version, GPL-3.0 licence, credits to Alchitry (MIT/GPL code), link to the source code.
+- If USB access is missing (Linux), a dialog offers to install the udev rule.
 
-### 4.3 Sloty souborů
+### 4.3 File slots
 
-- Až **8 slotů**, každý = cesta k `.bit`/`.bin` + volitelný krátký název (např. „Core 1.4 release“).
-- V GUI seznam 8 řádků s přepínačem (radio button): jedním kliknutím se vybere slot, který použijí tlačítka
-  *Program RAM / Flash / Verify*. U každého slotu tlačítko pro výběr souboru (i drag&drop na řádek) a vymazání.
-- U slotu se zobrazí: název souboru, velikost, datum změny, u `.bit` part a design z hlavičky; varování, pokud soubor
-  neexistuje nebo jeho part neodpovídá vybrané desce.
-- Sloty a vybraný slot se ukládají do nastavení a po spuštění se obnoví.
-- Soubor se načítá vždy znovu při spuštění operace (aktuální build z Vivada bez nového výběru).
-- CLI: `eloader flash --slot <1-8>` (stejně `ram`, `verify`); `eloader slots` vypíše sloty,
-  `eloader slots set <n> <cesta> [--name <text>]`, `eloader slots clear <n>`.
+- Up to **8 slots**, each = path to a `.bit`/`.bin` + optional short name (e.g. "Core 1.4 release").
+- In the GUI a list of 8 rows with a radio button: one click selects the slot used by *Program RAM / Flash / Verify*.
+  Each slot has a browse button (drag & drop onto the row works too) and a clear button.
+- Each slot shows: file name, size, modification date, for `.bit` the part and design from the header; a warning if
+  the file does not exist or its part does not match the selected board.
+- Slots and the selected slot are stored in the settings and restored on start.
+- The file is re-read every time an operation starts (picks up a fresh Vivado build without re-selecting it).
+- CLI: `eloader flash --slot <1-8>` (same for `ram`, `verify`); `eloader slots` lists the slots,
+  `eloader slots set <n> <path> [--name <text>]`, `eloader slots clear <n>`.
 
 ## 5. Bridge bitstream
 
-Vlastní bridge (Vivado 2026.1) odvozený z `au-bridge` / `mb-bridge` (MIT). Detail v `docs/BRIDGE.md` (bude doplněn).
+Own bridge (Vivado 2026.1) derived from `au-bridge` / `mb-bridge` (MIT). Details in `docs/BRIDGE.md` (to be written).
 
-- Jeden zdroj RTL, varianty dle FPGA: piny a hodiny v `bridge/boards/<deska>.xdc`, projekt generuje Tcl skript
-  (`bridge/build.tcl <deska>`), do gitu jen zdroje a výsledné `bridge/bin/*.bin`.
-- Komunikace přes `BSCANE2` (USER1–USER4), flash přes `STARTUPE2` (CCLK) a SIO piny.
-- **Protokol v2 (návrh)**:
-  - `USER1` – příkazový registr: `opcode | adresa | délka`.
-  - `USER2` – datový proud do flash (zápis přes FIFO, page program v bridge).
-  - `USER3` – datový proud z flash (čtení pro verifikaci).
-  - `USER4` – stav: busy, chyba, přetečení FIFO, verze protokolu, JEDEC ID.
-  - Opcodes: `SPI_RAW` (obecná SPI transakce – ID, status, odemčení), `ERASE_4K(n)`, `ERASE_ALL`,
+- One RTL source, per-FPGA variants: pins and clocks in `bridge/boards/<board>.xdc`; the Vivado project is
+  generated by a Tcl script (`bridge/build.tcl <board>`); only sources and the resulting `bridge/bin/*.bin` are in git.
+- Communication via `BSCANE2` (USER1–USER4), flash via `STARTUPE2` (CCLK) and the SIO pins.
+- **Protocol v2 (proposal)**:
+  - `USER1` – command register: `opcode | address | length`.
+  - `USER2` – data stream into the flash (write through a FIFO, page program done in the bridge).
+  - `USER3` – data stream from the flash (read for verification).
+  - `USER4` – status: busy, error, FIFO overflow, protocol version, JEDEC ID.
+  - Opcodes: `SPI_RAW` (generic SPI transaction – ID, status, unlock), `ERASE_4K(n)`, `ERASE_ALL`,
     `WRITE(addr,len)`, `READ(addr,len)`, `VERSION`.
-- Logika specifická pro typ flash (odemčení, quad režim) je v aplikaci, bridge zůstává obecný.
-- Loader při startu ověří verzi protokolu bridge.
+- Flash-type specific logic (unlock, quad mode) lives in the application; the bridge stays generic.
+- The loader checks the bridge protocol version on start.
 
-## 6. Distribuce
+## 6. Distribution
 
-- Přenosné soubory bez instalace, publikované jako GitHub Release:
-  - `eloader-<ver>-windows-x64.zip`, `…-windows-arm64.zip` (`eloader.exe`)
-  - `eloader-<ver>-linux-x64`, `…-linux-arm64` (statická binárka, případně AppImage)
+- **Windows x64 first** (test target), other platforms afterwards.
+- Portable files, no installer, published as GitHub Releases:
+  - `eloader-<ver>-windows-x64.zip` (`eloader.exe` + `ftd2xx.dll`), later `…-windows-arm64.zip`
+  - `eloader-<ver>-linux-x64`, `…-linux-arm64` (static binary, possibly AppImage)
   - `eloader-<ver>-macos-universal.zip` (`eLeMeNt Loader.app`)
-- Bridge bitstreamy jsou uvnitř binárky.
-- Windows: využívá ovladač FTDI ze systému (D2XX). Bez D2XX fallback na USB backend (vyžaduje WinUSB).
-- Linux: `dist/99-eloader.rules` (přístup k FTDI pro skupinu `plugdev` / uaccess).
-- Zatím bez podpisu – README popíše obejití SmartScreen / Gatekeeper.
-- Verze aplikace = obsah souboru `VERSION` (zobrazena v GUI i `eloader --version`).
+- Bridge bitstreams are embedded in the binary.
+- Windows: the FTDI D2XX DLL is shipped next to the exe (FTDI redistributable licence); the system copy is used as a
+  fallback. Without D2XX, fallback to the USB backend (requires WinUSB).
+- Linux: `dist/99-eloader.rules` (FTDI access for group `plugdev` / uaccess).
+- Unsigned for now – the README explains how to get past SmartScreen / Gatekeeper.
+- The application version is the content of `VERSION` (shown in the GUI and by `eloader --version`).
+- Windows builds are cross-compiled (`x86_64-pc-windows-gnu`, MinGW); see `docs/BUILD.md`.
 
-## 7. Kvalita
+## 7. Quality
 
-- Jednotkové testy: MPSSE příkazy, JTAG shift, parser `.bit`, protokol bridge – proti mock transportu.
-- HW test matrix (ručně, checklist v `docs/TESTING.md`): každá deska × RAM / Flash / Verify / Erase × platforma.
-- CI (GitHub Actions): `cargo fmt`, `clippy`, testy, release build pro všechny cíle.
-- Každý zdrojový soubor s hlavičkou `SPDX-License-Identifier: GPL-3.0-only`; převzatý kód s původním copyrightem.
+- Unit tests: MPSSE commands, JTAG shifts, `.bit` parser, bridge protocol – against a mock transport.
+- Hardware test matrix (manual, checklist in `docs/TESTING.md`): each board × RAM / Flash / Verify / Erase × platform.
+  Boards available for testing: Au, Au+, Pt V2, RetroCoreX, MB03+ Ultimate.
+- CI (GitHub Actions): `cargo fmt`, `clippy`, tests, release builds for all targets.
+- Every source file carries `SPDX-License-Identifier: GPL-3.0-only`; derived code keeps its original copyright.
+- Everything in the repository (code, comments, documentation, commit messages) is in English.
 
-## 8. Rizika
+## 8. Risks
 
-| Riziko | Dopad | Opatření |
+| Risk | Impact | Mitigation |
 |---|---|---|
-| macOS: systémový ovladač FTDI (AppleUSBFTDI / DEXT) může blokovat přímý přístup k interface A | USB backend na macOS nefunguje | Prototyp hned v 1. fázi; záložně D2XX pro macOS |
-| Linux: `ftdi_sio` drží interface A | Nutné odpojit ovladač | `nusb` detach jen interface A, UART na B zůstane |
-| Neznámé typy flash na Au V2 / Pt V2 | Bridge / tabulka flash | Číst JEDEC ID, tabulka flash v aplikaci |
-| Velké bitstreamy (200T ≈ 9,7 MB) | Doba zápisu | Optimalizovat JTAG frekvenci a velikost bloků, měřit |
-| Nepodepsané binárky | Varování OS | Návod; později podpis |
-| Výjimku pro D2XX můžeme udělit jen k vlastnímu kódu, ne ke kódu převzatému z Alchitry V2 (GPL-3.0-only) | Licenční nejasnost u D2XX backendu | Části pro FTDI/JTAG odvozovat z MIT zdrojů (Alchitry-Loader) a vlastní práce, z GPL kódu V2 brát jen logiku nezávislou na D2XX; případně požádat Alchitry o souhlas |
+| macOS: the system FTDI driver (AppleUSBFTDI / DEXT) may block direct access to interface A | USB backend does not work on macOS | Prototype early; D2XX as fallback on macOS |
+| Linux: `ftdi_sio` holds interface A | Driver must be detached | `nusb` detaches interface A only, UART on B stays |
+| Unknown flash types on Au V2 / Pt V2 | Bridge / flash table | Read JEDEC ID, flash table in the application |
+| Large bitstreams (200T ≈ 9.7 MB) | Programming time | Tune JTAG clock and block size, measure |
+| Unsigned binaries | OS warnings | Instructions; signing later |
+| The D2XX linking exception can only be granted for our own code, not for code taken from Alchitry V2 (GPL-3.0-only) | Licence ambiguity for the D2XX backend | Derive FTDI/JTAG parts from MIT sources (Alchitry-Loader) and own work; take from V2 only logic independent of D2XX; or ask Alchitry for permission |
 
-## 9. Fáze
+## 9. Phases (Windows x64 first)
 
-1. **Kostra**: workspace, CI, `eloader list` (detekce desek oběma backendy) – ověřit macOS/Linux přístup k USB.
-2. **JTAG + RAM**: IDCODE, `info`, `ram` pro všechny desky.
-3. **Bridge v2**: RTL + Tcl build pro všechny FPGA, `flash`, `erase`, `verify`, `read`.
-4. **GUI**: hlavní okno, log, průběh, nastavení.
-5. **Sériový monitor** (CLI + GUI).
-6. **Release**: balení pro všechny platformy, README, udev, GitHub Release.
-7. Později: eLeMeNt HW.
+1. **A – Skeleton**: workspace, `eloader list` (D2XX, display per 2.3), `eloader info` (IDCODE).
+2. **B – RAM**: `eloader ram` with `.bit` and `.bin` for all boards.
+3. **C – GUI**: main window, board list, slots, Program RAM, log, progress.
+4. **D – Bridge v2**: Vivado projects + Tcl build for all FPGAs, `flash`, `erase`, `verify`, `read`.
+5. **E – Serial monitor** (CLI + GUI).
+6. **F – Release**: Windows package, README; then Linux / macOS / ARM64.
+7. Later: eLeMeNt HW.
 
-## 10. Otevřené otázky
+## 10. Open questions
 
-- Přesné FTDI popisy a typy flash Alchitry desek (ověřit na HW / v EEPROM).
-- RetroCoreX: přesný popis produktu v EEPROM FTDI.
-- IDCODE MB03+ Ultimate na HW.
-- Inspirace / reference: projekt *openFPGALoader* (spiOverJtag bridge pro mnoho FPGA) – prověřit licenci a použitelnost.
+- Exact FTDI descriptions and flash types of the Alchitry boards (read with `eloader list` / `info`).
+- RetroCoreX: exact product description in the FTDI EEPROM.
+- MB03+ Ultimate IDCODE on real hardware.
+- Reference: *openFPGALoader* (spiOverJtag bridges for many FPGAs) – check licence and usefulness.
 
 ---
 
-Licence projektu: GPL-3.0-only (kvůli kódu z Alchitry Labs V2, který je GPL-3.0-only) s výjimkou pro linkování s FTDI D2XX. Části odvozené z Alchitry Loader / au-bridge
-(MIT, © 2019 Alchitry) a Alchitry Labs V2 / Alchitry-Interface (GPL-3.0, © Alchitry).
+Licence: GPL-3.0-only (because of code derived from Alchitry Labs V2, which is GPL-3.0-only) with an additional
+permission for linking with FTDI D2XX. Parts derived from Alchitry Loader / au-bridge (MIT, © 2019 Alchitry) and
+Alchitry Labs V2 / Alchitry-Interface (GPL-3.0, © Alchitry).

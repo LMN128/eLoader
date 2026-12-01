@@ -1,0 +1,19 @@
+[package]
+name = "eloader"
+description = "eLeMeNt Loader - FPGA board loader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "eloader"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+eloader-ftdi = { path = "../crates/eloader-ftdi" }
+eloader-core = { path = "../crates/eloader-core" }

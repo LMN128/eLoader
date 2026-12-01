@@ -1,0 +1,11 @@
+[package]
+name = "eloader-ftdi"
+description = "FTDI access (D2XX) and MPSSE helpers for eLeMeNt Loader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+libloading.workspace = true

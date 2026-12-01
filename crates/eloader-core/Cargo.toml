@@ -1,0 +1,13 @@
+[package]
+name = "eloader-core"
+description = "Boards, detection and FPGA operations for eLeMeNt Loader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+eloader-ftdi = { path = "../eloader-ftdi" }
+eloader-jtag = { path = "../eloader-jtag" }
