@@ -57,7 +57,8 @@ proc build_variant {name part make_project} {
 
     # ---- synthesis (non-project flow, fresh in-memory project per variant)
     create_project -in_memory -part $part
-    read_verilog $rtl
+    # File arguments are Tcl lists in Vivado: wrap paths so spaces (e.g. "OneDrive - 8BC.COM") survive.
+    read_verilog [list $rtl]
     synth_design -top eloader_bridge -part $part -flatten_hierarchy rebuilt
 
     # ---- constraints, generated from the package pinout
@@ -76,7 +77,7 @@ proc build_variant {name part make_project} {
     puts $f "set_false_path -to \[get_ports {spi_*}\]"
     puts $f "set_false_path -from \[get_ports spi_miso\]"
     close $f
-    read_xdc $xdc
+    read_xdc [list $xdc]
 
     # ---- implementation
     opt_design
@@ -96,8 +97,8 @@ proc build_variant {name part make_project} {
     if {$make_project} {
         set prj_dir [file join $out_dir project]
         create_project -force eloader_bridge_$name $prj_dir -part $part
-        add_files -norecurse $rtl
-        add_files -fileset constrs_1 -norecurse $xdc
+        add_files -norecurse [list $rtl]
+        add_files -fileset constrs_1 -norecurse [list $xdc]
         set_property top eloader_bridge [current_fileset]
         close_project
         puts "Project: [file join $prj_dir eloader_bridge_$name.xpr]"
