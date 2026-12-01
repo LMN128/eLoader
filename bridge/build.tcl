@@ -150,7 +150,27 @@ if {$target eq "all"} {
     error "unknown variant '$target'; known: all [dict keys $VARIANTS]"
 }
 
-foreach name $names {
-    build_variant $name [dict get $VARIANTS $name] $make_project
+# Remove leftovers of earlier (failed) runs: temp work folders and Vivado scratch files.
+proc cleanup_temp {} {
+    global script_dir
+    catch {cd $script_dir}
+    file delete -force [work_root]
+    foreach leftover {.Xil clockInfo.txt vivado_*.backup.log vivado_pid*.str usage_statistics_webtalk.html usage_statistics_webtalk.xml} {
+        foreach f [glob -nocomplain -directory $script_dir $leftover] {
+            file delete -force $f
+        }
+    }
+}
+
+cleanup_temp
+set failed [catch {
+    foreach name $names {
+        build_variant $name [dict get $VARIANTS $name] $make_project
+    }
+} err opts]
+# Always clean up, also after an error.
+cleanup_temp
+if {$failed} {
+    return -options $opts $err
 }
 puts "All done."

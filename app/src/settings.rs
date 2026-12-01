@@ -95,6 +95,18 @@ impl Settings {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(path, serde_json::to_string_pretty(self).unwrap_or_default())
+        std::fs::write(path, serde_json::to_string_pretty(self).unwrap_or_default())?;
+        Self::remove_legacy_file();
+        Ok(())
+    }
+
+    /// Delete the settings file used by v1.08 / v1.09 (`%APPDATA%\eLeMeNt Loader`) once the
+    /// settings live next to the executable.
+    fn remove_legacy_file() {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            let dir = PathBuf::from(appdata).join("eLeMeNt Loader");
+            let _ = std::fs::remove_file(dir.join("settings.json"));
+            let _ = std::fs::remove_dir(dir); // only succeeds when empty
+        }
     }
 }
