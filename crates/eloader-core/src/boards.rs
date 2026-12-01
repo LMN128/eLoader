@@ -86,8 +86,8 @@ pub static BOARDS: &[Board] = &[
     Board {
         id: "retrocorex",
         name: "8BC RetroCoreX",
-        // TODO: replace with the real EEPROM product description.
-        ftdi_description: "RetroCoreX",
+        // EEPROM: manufacturer "LMN128", product description "RCX".
+        ftdi_description: "RCX",
         fpga: "xc7a100tfgg484-1",
         idcode: 0x1363_1093,
         bridge: "a100t_484",

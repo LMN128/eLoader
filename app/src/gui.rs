@@ -161,7 +161,7 @@ impl LoaderApp {
         let boards = self.boards.lock().unwrap();
         boards
             .iter()
-            .find(|b| b.serial == self.selected_serial)
+            .find(|b| b.key() == self.selected_serial)
             .or_else(|| boards.first())
             .cloned()
     }
@@ -339,12 +339,12 @@ impl LoaderApp {
             ui.label("No board connected.");
             return;
         }
-        if !boards.iter().any(|b| b.serial == self.selected_serial) {
-            self.selected_serial = boards[0].serial.clone();
+        if !boards.iter().any(|b| b.key() == self.selected_serial) {
+            self.selected_serial = boards[0].key();
         }
         ui.horizontal_wrapped(|ui| {
             for b in &boards {
-                let selected = b.serial == self.selected_serial;
+                let selected = b.key() == self.selected_serial;
                 let mut text = format!(
                     "{}\n    {}\n        {}\n{}",
                     b.manufacturer.as_deref().unwrap_or("–"),
@@ -364,7 +364,7 @@ impl LoaderApp {
                     egui::RichText::new(text).monospace(),
                 ));
                 if response.clicked() && !selected {
-                    self.selected_serial = b.serial.clone();
+                    self.selected_serial = b.key();
                     self.save_settings();
                 }
             }

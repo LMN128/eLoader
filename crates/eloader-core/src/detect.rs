@@ -35,6 +35,11 @@ pub struct DetectedBoard {
 }
 
 impl DetectedBoard {
+    /// Identifier that is unique among connected boards (serial + description).
+    pub fn key(&self) -> String {
+        format!("{}|{}", self.serial, self.description)
+    }
+
     /// Board name or "Unknown board".
     pub fn board_name(&self) -> &str {
         self.board.map(|b| b.name).unwrap_or("Unknown board")
@@ -56,10 +61,12 @@ pub fn detect_boards(read_eeprom: bool) -> Result<Vec<DetectedBoard>> {
         if !is_2232h {
             continue;
         }
+        // Serial numbers are not unique (e.g. Pt V2 and RetroCoreX both "000014"),
+        // so the description is part of the key.
         let key = if ch.base_serial().is_empty() {
             format!("loc:{:08X}", ch.location & !0xF)
         } else {
-            ch.base_serial().to_string()
+            format!("{}|{}", ch.base_serial(), ch.base_description())
         };
         let entry = groups.entry(key).or_default();
         match ch.channel() {

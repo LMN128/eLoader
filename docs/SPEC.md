@@ -21,9 +21,11 @@ Alchitry Loader / Alchitry Labs V2 but is an independent rewrite in Rust.
 | Alchitry Pt V2 100T | xc7a100t-2 fgg484 | 13631093 | `Alchitry Pt V2` | verify | `a100t_484` (shared with RetroCoreX) |
 | Alchitry Pt V2 200T | xc7a200t-2 fbg484 | 13636093 | `Alchitry Pt V2 200T` | verify | `a200t_484` |
 | 8BC MB03+ Ultimate | xc7s50-1 fgga484 | 0362F093 *(verify on HW)* | `MB03+ Ultimate` | SST26 | `s50_484` |
-| 8BC RetroCoreX | xc7a100t-1 fgg484 | 13631093 | *(TBD – own EEPROM description)* | same as Pt V2 | `a100t_484` (shared with Pt V2) |
+| 8BC RetroCoreX | xc7a100t-1 fgg484 | 13631093 | `RCX` (manufacturer `LMN128`) | same as Pt V2 | `a100t_484` (shared with Pt V2) |
 
 - The IDCODE is compared using the mask `0FFFFFFF` (the upper 4 bits are the silicon revision).
+- Serial numbers are not unique across boards (Pt V2 and RetroCoreX both use `000014`): boards are identified by
+  serial number + description, and channels are opened by USB location.
 - Boards sharing an IDCODE (Au / Au V2 35T; Au+ / Pt V2 100T / RetroCoreX) are told apart by the FTDI description only.
 - Interface A of the FT2232H is JTAG (MPSSE), interface B is the UART.
 - The board list is **data driven** (a table in code, later also an external `boards.toml`), so eLeMeNt HW can be
@@ -238,7 +240,6 @@ Own bridge (Vivado 2026.1), a new design replacing `au-bridge` / `mb-bridge`. Fu
 ## 10. Open questions
 
 - Exact FTDI descriptions and flash types of the Alchitry boards (read with `eloader list` / `info`).
-- RetroCoreX: exact product description in the FTDI EEPROM.
 - MB03+ Ultimate IDCODE on real hardware.
 - Reference: *openFPGALoader* (spiOverJtag bridges for many FPGAs) – check licence and usefulness.
 

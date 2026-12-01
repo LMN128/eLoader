@@ -27,7 +27,7 @@ pub struct Settings {
     pub dark_theme: bool,
     pub ui_scale: f32,
     pub verify_after_programming: bool,
-    /// Serial number of the last selected board.
+    /// Key (serial|description) of the last selected board.
     pub last_board_serial: String,
 }
 

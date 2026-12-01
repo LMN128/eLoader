@@ -30,6 +30,7 @@ const LIB_NAMES: &[&str] = &["libftd2xx.so", "libftd2xx.so.1"];
 /// FT_DEVICE value of the FT2232H.
 pub const FT_DEVICE_2232H: u32 = 6;
 const FT_OPEN_BY_SERIAL_NUMBER: u32 = 1;
+const FT_OPEN_BY_LOCATION: u32 = 4;
 const FT_PURGE_RX: u32 = 1;
 const FT_PURGE_TX: u32 = 2;
 const FT_FLAGS_OPENED: u32 = 1;
@@ -302,11 +303,19 @@ impl D2xx {
             .collect())
     }
 
-    /// Open a channel by its D2XX serial number (including the channel letter),
-    /// or by index when the serial number is empty.
+    /// Open a channel by its USB location (unique even when two boards share a serial
+    /// number), else by its D2XX serial number, else by index.
     pub fn open(&'static self, channel: &ChannelInfo) -> Result<D2xxPort> {
         let mut handle: Handle = std::ptr::null_mut();
-        if channel.serial.is_empty() {
+        if channel.location != 0 {
+            check("FT_OpenEx", unsafe {
+                (self.open_ex)(
+                    channel.location as usize as *mut c_void,
+                    FT_OPEN_BY_LOCATION,
+                    &mut handle,
+                )
+            })?;
+        } else if channel.serial.is_empty() {
             check("FT_Open", unsafe {
                 (self.open)(channel.index as i32, &mut handle)
             })?;
