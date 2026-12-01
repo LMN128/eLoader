@@ -21,15 +21,28 @@ Alchitry Loader / Alchitry Labs V2, ale jde o samostatný přepis v Rustu.
 | Alchitry Pt V2 100T | xc7a100t-2 fgg484 | 13631093 | `Alchitry Pt V2` | ověřit | `a100t_484` |
 | Alchitry Pt V2 200T | xc7a200t-2 fbg484 | 13636093 | `Alchitry Pt V2 200T` | ověřit | `a200t_484` |
 | 8BC MB03+ Ultimate | xc7s50-1 fgga484 | 0362F093 *(ověřit na HW)* | `MB03+ Ultimate A` | SST26 | `mb03u` |
+| 8BC RetroCoreX | xc7a100t *(pouzdro / speed grade doplnit)* | 13631093 | *(doplnit – vlastní popis v EEPROM)* | stejná jako ostatní moduly | dle pouzdra a zapojení flash |
 
 - IDCODE se porovnává s maskou `0FFFFFFF` (horní 4 bity = revize křemíku).
-- Shodné IDCODE (Au / Au V2 35T, Au+ / Pt V2 100T) se rozliší podle FTDI popisu.
+- Shodné IDCODE (Au / Au V2 35T; Au+ / Pt V2 100T / RetroCoreX) se rozliší jen podle FTDI popisu.
 - Na interface A je JTAG (MPSSE), na interface B UART.
 - Seznam desek je **datový** (tabulka v kódu, později i externí soubor `boards.toml`), aby šlo
   přidat eLeMeNt HW bez zásahu do logiky.
 - Mimo rozsah v1: Alchitry Cu (iCE40), eLeMeNt HW (doplní se, až bude známé).
 
-### 2.2 Funkce
+### 2.2 Identifikace desky
+
+1. **USB výčet**: VID/PID (FT2232H `0403:6010`) a popis produktu z EEPROM FTDI → typ desky z tabulky.
+   D2XX přidává k popisu písmeno kanálu (` A` / ` B`), libusb/nusb ne – porovnává se bez přípony.
+2. **JTAG IDCODE**: ověřuje se **před každou operací** (RAM, Flash, Verify, Erase, Read) s maskou `0FFFFFFF`.
+   Při nesouladu operace skončí chybou (návratový kód 3).
+3. **Flash JEDEC ID** po nahrání bridge → typ a velikost flash.
+4. **Hlavička `.bit`**: obsahuje cílový part (např. `7a100tfgg484`) → porovnání s deskou (zachytí i rozdíl pouzdra,
+   který IDCODE nepozná). Při nesouladu chyba, potlačitelné volbou `--force`.
+- Neznámá deska (prázdná / cizí EEPROM): zobrazí se jako *Unknown board* s FPGA zjištěným z IDCODE; povolen jen RAM load.
+  Volbou `--board <typ>` lze typ vynutit (IDCODE se i tak ověří).
+
+### 2.3 Funkce
 
 | Funkce | GUI | CLI | Pozn. |
 |---|---|---|---|
@@ -41,7 +54,7 @@ Alchitry Loader / Alchitry Labs V2, ale jde o samostatný přepis v Rustu.
 | Read Flash do souboru | – | ✔ | Záloha / diagnostika |
 | Info (IDCODE, Flash JEDEC ID, verze bridge) | ✔ | ✔ | |
 | Sériový monitor | ✔ | ✔ | Interface B, volitelná rychlost, text / hex, uložení logu |
-| Vstupní formáty | ✔ | ✔ | `.bin`; `.bit` (odstranění hlavičky, kontrola cílového FPGA z hlavičky) |
+| Vstupní formáty `.bit` i `.bin` | ✔ | ✔ | Pro všechny operace (RAM, Flash, Verify). U `.bit` se načte hlavička (design, part, datum) a zobrazí se, data se převedou na raw bitstream; `.bin` se použije přímo |
 | Log + průběh | ✔ | ✔ | CLI: progress bar, `--json` pro strojový výstup |
 
 ## 3. Architektura
@@ -107,6 +120,7 @@ Společné volby:
       --backend <d2xx|usb>
       --freq <Hz>          JTAG frekvence (výchozí dle operace)
       --json               strojově čitelný výstup
+      --force              ignoruje nesoulad partu v hlavičce .bit (IDCODE se ověřuje vždy)
   -v, --verbose / -q, --quiet
 ```
 
@@ -184,6 +198,7 @@ Vlastní bridge (Vivado 2026.1) odvozený z `au-bridge` / `mb-bridge` (MIT). Det
 ## 10. Otevřené otázky
 
 - Přesné FTDI popisy a typy flash Alchitry desek (ověřit na HW / v EEPROM).
+- RetroCoreX: pouzdro a speed grade XC7A100T, popis v EEPROM FTDI, zapojení flash (shodné s Au+ / Pt V2?).
 - IDCODE MB03+ Ultimate na HW.
 - Inspirace / reference: projekt *openFPGALoader* (spiOverJtag bridge pro mnoho FPGA) – prověřit licenci a použitelnost.
 
