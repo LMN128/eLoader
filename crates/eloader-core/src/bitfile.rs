@@ -66,6 +66,36 @@ impl Bitstream {
         Ok(bitstream)
     }
 
+    /// Value written to the USR_ACCESS (AXSS) register by the bitstream, e.g. the
+    /// Vivado TIMESTAMP. Works for .bit and .bin files.
+    pub fn usr_access(&self) -> Option<u32> {
+        // Type 1 packet: write 1 word to register 0x0D (AXSS).
+        const WRITE_AXSS: u32 = 0x3001_A001;
+        let n = self.data.len().min(8192);
+        let sync = self.data[..n].windows(4).position(|w| w == SYNC_WORD)?;
+        let words = &self.data[sync..n];
+        words
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| u32::from_be_bytes(*c))
+            .collect::<Vec<_>>()
+            .windows(2)
+            .find(|w| w[0] == WRITE_AXSS)
+            .map(|w| w[1])
+    }
+
+    /// Build time: decoded USR_ACCESS TIMESTAMP, else the date/time of the .bit header.
+    pub fn build_time(&self) -> Option<String> {
+        if let Some(t) = self.usr_access().and_then(crate::xilinx::decode_timestamp) {
+            return Some(t);
+        }
+        self.header
+            .as_ref()
+            .filter(|h| !h.date.is_empty())
+            .map(|h| format!("{} {}", h.date.replace('/', "-"), h.time))
+    }
+
     fn has_sync_word(&self) -> bool {
         let n = self.data.len().min(1024);
         self.data[..n].windows(4).any(|w| w == SYNC_WORD)
@@ -146,6 +176,10 @@ mod tests {
         p.extend_from_slice(&[0xFF; 8]);
         p.extend_from_slice(&SYNC_WORD);
         p.extend_from_slice(&[0x20, 0x00, 0x00, 0x00]);
+        // USR_ACCESS = 2026-11-22 17:11:20
+        p.extend_from_slice(&0x3001_A001u32.to_be_bytes());
+        let ts: u32 = (22 << 27) | (11 << 23) | (26 << 17) | (17 << 12) | (11 << 6) | 20;
+        p.extend_from_slice(&ts.to_be_bytes());
         p
     }
 
@@ -170,6 +204,7 @@ mod tests {
         assert_eq!(b.data, payload);
         assert_eq!(b.part_matches("xc7a100tfgg484-1"), Some(true));
         assert_eq!(b.part_matches("xc7a100tftg256-1"), Some(false));
+        assert_eq!(b.build_time().as_deref(), Some("2026-11-22 17:11:20"));
     }
 
     #[test]

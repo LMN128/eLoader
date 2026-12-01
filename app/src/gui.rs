@@ -85,6 +85,10 @@ struct SlotInfo {
     modified: Option<SystemTime>,
     size: u64,
     header: Option<BitHeader>,
+    /// USR_ACCESS value written by the bitstream.
+    usr_access: Option<u32>,
+    /// Build time (USR_ACCESS TIMESTAMP or .bit header date).
+    build_time: Option<String>,
     error: Option<String>,
 }
 
@@ -261,7 +265,11 @@ impl LoaderApp {
                 Ok(m) => {
                     info.size = m.len();
                     match Bitstream::load(Path::new(&slot.path)) {
-                        Ok(b) => info.header = b.header,
+                        Ok(b) => {
+                            info.usr_access = b.usr_access();
+                            info.build_time = b.build_time();
+                            info.header = b.header;
+                        }
                         Err(e) => info.error = Some(e.to_string()),
                     }
                 }
@@ -564,6 +572,32 @@ impl LoaderApp {
                                     if let Some(e) = &info.error {
                                         ui.colored_label(ui.visuals().error_fg_color, e);
                                     } else {
+                                        // Build date first: it identifies the version.
+                                        ui.horizontal(|ui| {
+                                            match &info.build_time {
+                                                Some(t) => {
+                                                    ui.label(
+                                                        egui::RichText::new(format!("built {t}"))
+                                                            .monospace(),
+                                                    );
+                                                }
+                                                None => {
+                                                    ui.weak("build date unknown");
+                                                }
+                                            }
+                                            let running = board
+                                                .as_ref()
+                                                .and_then(|b| b.design)
+                                                .is_some_and(|d| {
+                                                    d.done && Some(d.usr_access) == info.usr_access
+                                                });
+                                            if running {
+                                                ui.colored_label(
+                                                    egui::Color32::from_rgb(80, 180, 90),
+                                                    "● running on the selected board",
+                                                );
+                                            }
+                                        });
                                         let mut details = format_size(info.size);
                                         if let Some(m) = info.modified {
                                             details.push_str(&format!(" · {}", format_time(m)));

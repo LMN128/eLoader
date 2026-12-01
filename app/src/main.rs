@@ -279,6 +279,9 @@ fn print_bitstream(path: &std::path::Path, b: &Bitstream) {
         println!("      part   {}", h.part);
         println!("      built  {} {}", h.date, h.time);
     }
+    if let Some(t) = b.usr_access().and_then(xilinx::decode_timestamp) {
+        println!("      USR_ACCESS timestamp {t}");
+    }
 }
 
 fn progress_bar(len: u64, label: &str) -> indicatif::ProgressBar {
