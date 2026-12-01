@@ -726,6 +726,7 @@ impl LoaderApp {
                     .text(text),
             );
         } else if busy {
+            ui.label(egui::RichText::new(" ").size(16.0)); // keeps the height of the phase row
             ui.add(
                 egui::ProgressBar::new(0.0)
                     .desired_width(width)
@@ -734,30 +735,37 @@ impl LoaderApp {
                     .animate(true)
                     .text(egui::RichText::new("Working…").size(16.0).strong()),
             );
-        } else if let Some((ok, text, at)) = &self.last_result {
-            // Keep the result visible for 15 s.
-            if at.elapsed() < Duration::from_secs(15) {
-                let color = if *ok {
-                    egui::Color32::from_rgb(46, 140, 70)
-                } else {
-                    egui::Color32::from_rgb(180, 50, 50)
-                };
-                ui.add(
-                    egui::ProgressBar::new(1.0)
-                        .desired_width(width)
-                        .desired_height(BAR_HEIGHT)
-                        .fill(color)
-                        .corner_radius(6.0)
-                        .text(
-                            egui::RichText::new(format!("{} {text}", if *ok { "✔" } else { "✘" }))
-                                .size(16.0)
-                                .strong()
-                                .color(egui::Color32::WHITE),
-                        ),
-                );
+        } else if let Some((ok, text, _)) = &self.last_result {
+            // Result of the last job stays visible until the next job starts.
+            ui.label(egui::RichText::new(" ").size(16.0)); // keeps the height of the phase row
+            let color = if *ok {
+                egui::Color32::from_rgb(46, 140, 70)
             } else {
-                self.last_result = None;
-            }
+                egui::Color32::from_rgb(180, 50, 50)
+            };
+            ui.add(
+                egui::ProgressBar::new(1.0)
+                    .desired_width(width)
+                    .desired_height(BAR_HEIGHT)
+                    .fill(color)
+                    .corner_radius(6.0)
+                    .text(
+                        egui::RichText::new(format!("{} {text}", if *ok { "✔" } else { "✘" }))
+                            .size(16.0)
+                            .strong()
+                            .color(egui::Color32::WHITE),
+                    ),
+            );
+        } else {
+            // Idle: empty bar so the layout does not jump.
+            ui.label(egui::RichText::new(" ").size(16.0)); // keeps the height of the phase row
+            ui.add(
+                egui::ProgressBar::new(0.0)
+                    .desired_width(width)
+                    .desired_height(BAR_HEIGHT)
+                    .corner_radius(6.0)
+                    .text(egui::RichText::new("Ready").size(16.0).strong()),
+            );
         }
     }
 
