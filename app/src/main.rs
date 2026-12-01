@@ -58,6 +58,45 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Program the configuration flash (persistent) with a .bit or .bin file.
+    Flash {
+        /// Bitstream file (.bit or .bin).
+        file: PathBuf,
+        /// Board index or serial number.
+        #[arg(short, long, default_value = "0")]
+        device: String,
+        /// Skip the read-back verification.
+        #[arg(long)]
+        no_verify: bool,
+        /// Ignore a part mismatch in the .bit header (the IDCODE is always checked).
+        #[arg(long)]
+        force: bool,
+    },
+    /// Compare the flash content with a .bit or .bin file.
+    Verify {
+        /// Bitstream file (.bit or .bin).
+        file: PathBuf,
+        /// Board index or serial number.
+        #[arg(short, long, default_value = "0")]
+        device: String,
+    },
+    /// Erase the whole configuration flash.
+    Erase {
+        /// Board index or serial number.
+        #[arg(short, long, default_value = "0")]
+        device: String,
+    },
+    /// Read the flash into a file.
+    Read {
+        /// Output file.
+        file: PathBuf,
+        /// Number of bytes (default: whole flash).
+        #[arg(long)]
+        size: Option<usize>,
+        /// Board index or serial number.
+        #[arg(short, long, default_value = "0")]
+        device: String,
+    },
 }
 
 /// Exit codes (docs/SPEC.md, 4.1).
@@ -65,6 +104,8 @@ mod exit {
     pub const ERROR: u8 = 1;
     pub const NOT_FOUND: u8 = 2;
     pub const MISMATCH: u8 = 3;
+    pub const VERIFY: u8 = 4;
+    pub const CANCELLED: u8 = 5;
 }
 
 fn main() -> ExitCode {
@@ -82,6 +123,15 @@ fn main() -> ExitCode {
             freq,
             force,
         }) => cmd_ram(&file, &device, freq, force),
+        Some(Command::Flash {
+            file,
+            device,
+            no_verify,
+            force,
+        }) => cmd_flash(&file, &device, !no_verify, force),
+        Some(Command::Verify { file, device }) => cmd_verify(&file, &device),
+        Some(Command::Erase { device }) => cmd_erase(&device),
+        Some(Command::Read { file, size, device }) => cmd_read(&file, size, &device),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -90,6 +140,8 @@ fn main() -> ExitCode {
             let code = match e.downcast_ref::<Error>() {
                 Some(Error::NoBoard | Error::BoardNotFound(_)) => exit::NOT_FOUND,
                 Some(Error::IdcodeMismatch { .. } | Error::PartMismatch { .. }) => exit::MISMATCH,
+                Some(Error::VerifyFailed { .. }) => exit::VERIFY,
+                Some(Error::Cancelled) => exit::CANCELLED,
                 _ => exit::ERROR,
             };
             ExitCode::from(code)
@@ -258,4 +310,104 @@ fn hide_console_if_owned() {
             unsafe { FreeConsole() };
         }
     }
+}
+
+// ------------------------------------------------------------------ flash commands
+
+/// Load a bitstream, select the board and check the .bit part.
+fn prepare(
+    file: &std::path::Path,
+    device: &str,
+    force: bool,
+) -> Result<(Bitstream, DetectedBoard)> {
+    let bitstream = Bitstream::load(file)?;
+    print_bitstream(file, &bitstream);
+    let board = select_board(device)?;
+    if let (Some(h), Some(b)) = (&bitstream.header, board.board)
+        && bitstream.part_matches(b.fpga) == Some(false)
+    {
+        let e = Error::PartMismatch {
+            file: h.part.clone(),
+            board: b.fpga.to_string(),
+        };
+        if force {
+            println!("Warning: {e}");
+        } else {
+            return Err(e.into());
+        }
+    }
+    Ok((bitstream, board))
+}
+
+fn select_board(device: &str) -> Result<DetectedBoard> {
+    let boards = detect_boards(true)?;
+    let board = select(&boards, device)?.clone();
+    print_board(&board);
+    Ok(board)
+}
+
+/// Run a flash job with a progress bar per phase.
+fn run_job<T>(f: impl FnOnce(&mut ops::Job) -> eloader_core::Result<T>) -> Result<T> {
+    use eloader_core::flash::Phase;
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let bar: std::cell::RefCell<Option<(Phase, indicatif::ProgressBar)>> =
+        std::cell::RefCell::new(None);
+    let mut log = |line: String| {
+        if let Some((_, pb)) = bar.borrow().as_ref() {
+            pb.suspend(|| println!("{line}"));
+        } else {
+            println!("{line}");
+        }
+    };
+    let mut progress = |phase: Phase, done: usize, total: usize| {
+        let mut current = bar.borrow_mut();
+        if current.as_ref().map(|(p, _)| *p) != Some(phase) {
+            if let Some((_, pb)) = current.take() {
+                pb.finish_and_clear();
+            }
+            *current = Some((phase, progress_bar(total as u64, phase.label())));
+        }
+        if let Some((_, pb)) = current.as_ref() {
+            pb.set_length(total as u64);
+            pb.set_position(done as u64);
+        }
+    };
+    let start = Instant::now();
+    let result = {
+        let mut job = ops::Job {
+            log: &mut log,
+            progress: &mut progress,
+            cancel: &cancel,
+        };
+        f(&mut job)
+    };
+    if let Some((_, pb)) = bar.borrow_mut().take() {
+        pb.finish_and_clear();
+    }
+    let value = result?;
+    println!("Done in {:.1} s.", start.elapsed().as_secs_f64());
+    Ok(value)
+}
+
+fn cmd_flash(file: &std::path::Path, device: &str, verify: bool, force: bool) -> Result<()> {
+    let (bitstream, board) = prepare(file, device, force)?;
+    run_job(|job| ops::program_flash(&board, &bitstream.data, verify, job))
+}
+
+fn cmd_verify(file: &std::path::Path, device: &str) -> Result<()> {
+    let (bitstream, board) = prepare(file, device, true)?;
+    run_job(|job| ops::verify_flash(&board, &bitstream.data, job))
+}
+
+fn cmd_erase(device: &str) -> Result<()> {
+    let board = select_board(device)?;
+    run_job(|job| ops::erase_flash(&board, job))
+}
+
+fn cmd_read(file: &std::path::Path, size: Option<usize>, device: &str) -> Result<()> {
+    let board = select_board(device)?;
+    let data = run_job(|job| ops::read_flash(&board, size, job))?;
+    std::fs::write(file, &data).with_context(|| format!("cannot write {}", file.display()))?;
+    println!("Saved {} bytes to {}.", data.len(), file.display());
+    Ok(())
 }

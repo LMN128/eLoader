@@ -6,6 +6,7 @@
 pub mod bitfile;
 pub mod boards;
 pub mod detect;
+pub mod flash;
 pub mod ops;
 pub mod xilinx;
 
@@ -32,6 +33,14 @@ pub enum Error {
     },
     #[error("bitstream is for {file}, but the board has {board} (use --force to override)")]
     PartMismatch { file: String, board: String },
+    #[error("verify failed at 0x{address:06X}: expected {expected:02X}, read {read:02X}")]
+    VerifyFailed {
+        address: usize,
+        expected: u8,
+        read: u8,
+    },
+    #[error("cancelled")]
+    Cancelled,
     #[error("{0}")]
     Other(String),
 }

@@ -66,3 +66,103 @@ pub fn check_bitstream_part(
         })
     }
 }
+
+// ------------------------------------------------------------------ flash operations
+
+use std::sync::atomic::AtomicBool;
+
+use crate::detect::open_jtag;
+use crate::flash::{Bridge, FlashInfo, Phase};
+
+/// Callbacks of a flash job.
+pub struct Job<'a> {
+    pub log: &'a mut dyn FnMut(String),
+    pub progress: &'a mut dyn FnMut(Phase, usize, usize),
+    pub cancel: &'a AtomicBool,
+}
+
+/// Open JTAG, check the IDCODE, load the bridge and identify the flash.
+fn open_bridge(board: &DetectedBoard, job: &mut Job) -> Result<(Bridge, FlashInfo)> {
+    let mut jtag = open_jtag(board, 1_000_000)?;
+    let identity = check_idcode(&mut jtag, board)?;
+    (job.log)(format!(
+        "IDCODE {:08X} ({})",
+        identity.idcode, identity.part
+    ));
+    (job.log)("Loading flash bridge...".into());
+    let mut bridge = Bridge::open(board, jtag, &mut *job.progress)?;
+    let flash = bridge.identify()?;
+    (job.log)(format!("Flash: {}", flash.describe()));
+    Ok((bridge, flash))
+}
+
+fn finish(bridge: Bridge, job: &mut Job) -> Result<()> {
+    (job.log)("Rebooting FPGA from flash...".into());
+    if bridge.reboot()? {
+        (job.log)("FPGA configured from flash (DONE).".into());
+    } else {
+        (job.log)("Warning: DONE not asserted after reboot from flash.".into());
+    }
+    Ok(())
+}
+
+/// Erase the needed sectors, program `data`, optionally verify, reboot the FPGA.
+pub fn program_flash(
+    board: &DetectedBoard,
+    data: &[u8],
+    verify: bool,
+    job: &mut Job,
+) -> Result<()> {
+    let (mut bridge, flash) = open_bridge(board, job)?;
+    if data.len() > flash.size {
+        return Err(Error::Other(format!(
+            "bitstream ({} bytes) is larger than the flash ({} bytes)",
+            data.len(),
+            flash.size
+        )));
+    }
+    bridge.unlock(&flash)?;
+    (job.log)(format!("Erasing {} kB...", data.len().div_ceil(4096) * 4));
+    bridge.erase_range(data.len(), &mut *job.progress, job.cancel)?;
+    (job.log)(format!("Writing {} bytes...", data.len()));
+    bridge.program(data, &mut *job.progress, job.cancel)?;
+    if verify {
+        (job.log)("Verifying...".into());
+        bridge.verify(data, &mut *job.progress, job.cancel)?;
+        (job.log)("Verify OK.".into());
+    }
+    finish(bridge, job)
+}
+
+/// Compare the flash content with `data`.
+pub fn verify_flash(board: &DetectedBoard, data: &[u8], job: &mut Job) -> Result<()> {
+    let (mut bridge, _) = open_bridge(board, job)?;
+    (job.log)("Verifying...".into());
+    let result = bridge.verify(data, &mut *job.progress, job.cancel);
+    finish(bridge, job)?;
+    result?;
+    (job.log)("Verify OK.".into());
+    Ok(())
+}
+
+/// Erase the whole flash.
+pub fn erase_flash(board: &DetectedBoard, job: &mut Job) -> Result<()> {
+    let (mut bridge, flash) = open_bridge(board, job)?;
+    bridge.unlock(&flash)?;
+    (job.log)("Erasing the whole flash (may take a while)...".into());
+    bridge.erase_chip(&mut *job.progress)?;
+    (job.log)("Flash erased.".into());
+    // The FPGA stays unconfigured after a reboot from an empty flash.
+    let _ = bridge.reboot()?;
+    Ok(())
+}
+
+/// Read `len` bytes (or the whole flash when `None`).
+pub fn read_flash(board: &DetectedBoard, len: Option<usize>, job: &mut Job) -> Result<Vec<u8>> {
+    let (mut bridge, flash) = open_bridge(board, job)?;
+    let len = len.unwrap_or(flash.size).min(flash.size);
+    (job.log)(format!("Reading {len} bytes..."));
+    let data = bridge.read(len, Phase::Read, &mut *job.progress, job.cancel)?;
+    finish(bridge, job)?;
+    Ok(data)
+}

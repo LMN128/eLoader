@@ -3,7 +3,7 @@
 Portable loader for Alchitry and 8BC FPGA boards (Au, Au+, Au V2, Pt V2, MB03+ Ultimate, RetroCoreX):
 program RAM, program / erase / verify SPI flash and a serial monitor, as a single executable (GUI + CLI).
 
-**Status:** early development – Windows x64 test builds (GUI with board list and file slots, list, info, RAM programming). See [docs/SPEC.md](docs/SPEC.md).
+**Status:** early development – Windows x64 test builds (GUI, RAM and flash programming, verify, erase). See [docs/SPEC.md](docs/SPEC.md).
 
 ## Usage (current test build)
 
@@ -14,6 +14,10 @@ eloader list          # list connected boards
 eloader info          # board details + FPGA IDCODE over JTAG
 eloader info -d 1     # second board
 eloader ram design.bit   # program the FPGA RAM (.bit or .bin), 30 MHz JTAG by default
+eloader flash design.bit # program the configuration flash (+ verify, reboot from flash)
+eloader verify design.bit
+eloader erase            # erase the whole flash
+eloader read dump.bin    # read the flash into a file
 eloader --help
 ```
 

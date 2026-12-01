@@ -78,6 +78,8 @@ struct LoaderApp {
     log: Vec<String>,
     progress: Option<(f32, String)>,
     busy: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
+    confirm_erase: bool,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     show_settings: bool,
@@ -104,6 +106,8 @@ impl LoaderApp {
             log: vec![format!("eLeMeNt Loader {VERSION}")],
             progress: None,
             busy: Arc::new(AtomicBool::new(false)),
+            cancel: Arc::new(AtomicBool::new(false)),
+            confirm_erase: false,
             tx,
             rx,
             show_settings: false,
@@ -369,6 +373,29 @@ impl LoaderApp {
         });
     }
 
+    /// Run a flash job (bridge based) in a background thread.
+    fn start_flash_job(&mut self, kind: FlashJob) {
+        let Some(board) = self.selected_board() else {
+            self.log.push("No board selected.".into());
+            return;
+        };
+        let slot = self.settings.slots[self.settings.selected_slot].clone();
+        if kind != FlashJob::Erase && slot.path.is_empty() {
+            self.log.push("The selected slot is empty.".into());
+            return;
+        }
+        let verify = self.settings.verify_after_programming;
+        self.busy.store(true, Ordering::Relaxed);
+        self.cancel.store(false, Ordering::Relaxed);
+        let tx = self.tx.clone();
+        let cancel = self.cancel.clone();
+        std::thread::spawn(move || {
+            let result =
+                flash_job(kind, &board, &slot, verify, &tx, &cancel).map_err(|e| format!("{e:#}"));
+            let _ = tx.send(Msg::Finished(result));
+        });
+    }
+
     // ------------------------------------------------------------------ UI parts
 
     fn ui_top_bar(&mut self, ui: &mut egui::Ui) {
@@ -546,13 +573,39 @@ impl LoaderApp {
             {
                 self.start_program_ram();
             }
-            let soon = "Coming with the flash bridge (phase D)";
-            ui.add_enabled(false, egui::Button::new("Program Flash").min_size(size))
-                .on_disabled_hover_text(soon);
-            ui.add_enabled(false, egui::Button::new("Verify").min_size(size))
-                .on_disabled_hover_text(soon);
-            ui.add_enabled(false, egui::Button::new("Erase").min_size(size))
-                .on_disabled_hover_text(soon);
+            if ui
+                .add_enabled(
+                    !busy && has_board && has_file,
+                    egui::Button::new("Program Flash").min_size(size),
+                )
+                .on_hover_text("Write the selected slot into the configuration flash (persistent)")
+                .clicked()
+            {
+                self.start_flash_job(FlashJob::Program);
+            }
+            if ui
+                .add_enabled(
+                    !busy && has_board && has_file,
+                    egui::Button::new("Verify").min_size(size),
+                )
+                .on_hover_text("Compare the flash content with the selected slot")
+                .clicked()
+            {
+                self.start_flash_job(FlashJob::Verify);
+            }
+            if ui
+                .add_enabled(
+                    !busy && has_board,
+                    egui::Button::new("Erase").min_size(size),
+                )
+                .on_hover_text("Erase the whole configuration flash")
+                .clicked()
+            {
+                self.confirm_erase = true;
+            }
+            if busy && ui.button("Cancel").clicked() {
+                self.cancel.store(true, Ordering::Relaxed);
+            }
             if ui
                 .checkbox(
                     &mut self.settings.verify_after_programming,
@@ -621,6 +674,34 @@ impl LoaderApp {
             self.save_settings();
         }
 
+        if self.confirm_erase {
+            let mut erase = false;
+            let mut close = false;
+            egui::Window::new("Erase flash")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    let name = self.selected_board().map(|b| b.board_name().to_string()).unwrap_or_default();
+                    ui.label(format!("Erase the whole configuration flash of {name}?"));
+                    ui.label("The FPGA will not load any design at power-up until it is programmed again.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Erase").clicked() {
+                            erase = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            if erase {
+                self.confirm_erase = false;
+                self.start_flash_job(FlashJob::Erase);
+            } else if close {
+                self.confirm_erase = false;
+            }
+        }
+
         let mut open = self.show_about;
         egui::Window::new("About")
             .open(&mut open)
@@ -679,6 +760,84 @@ impl Drop for LoaderApp {
         // Final save (window geometry may still be pending).
         let _ = self.settings.save();
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FlashJob {
+    Program,
+    Verify,
+    Erase,
+}
+
+/// Background job: program / verify / erase the configuration flash.
+fn flash_job(
+    kind: FlashJob,
+    board: &DetectedBoard,
+    slot: &Slot,
+    verify: bool,
+    tx: &Sender<Msg>,
+    cancel: &AtomicBool,
+) -> anyhow::Result<String> {
+    let send_log = |s: String| {
+        let _ = tx.send(Msg::Log(format!("  {s}")));
+    };
+    let mut log = send_log;
+    let mut last = Instant::now() - Duration::from_secs(1);
+    let mut progress = |phase: eloader_core::flash::Phase, done: usize, total: usize| {
+        if last.elapsed() > Duration::from_millis(50) || done >= total {
+            last = Instant::now();
+            let f = if total == 0 {
+                0.0
+            } else {
+                done as f32 / total as f32
+            };
+            let _ = tx.send(Msg::Progress(f, phase.label().into()));
+        }
+    };
+    let start = Instant::now();
+    let mut job = ops::Job {
+        log: &mut log,
+        progress: &mut progress,
+        cancel,
+    };
+    let what = match kind {
+        FlashJob::Program | FlashJob::Verify => {
+            let bitstream = Bitstream::load(Path::new(&slot.path))?;
+            let _ = tx.send(Msg::Log(format!(
+                "{} flash: {} ({} / {})",
+                if kind == FlashJob::Program {
+                    "Program"
+                } else {
+                    "Verify"
+                },
+                slot.path,
+                board.board_name(),
+                board.serial
+            )));
+            if let (Some(h), Some(b)) = (&bitstream.header, board.board)
+                && bitstream.part_matches(b.fpga) == Some(false)
+            {
+                anyhow::bail!("bitstream is for {}, but the board has {}", h.part, b.fpga);
+            }
+            if kind == FlashJob::Program {
+                ops::program_flash(board, &bitstream.data, verify, &mut job)?;
+                "Flash programmed"
+            } else {
+                ops::verify_flash(board, &bitstream.data, &mut job)?;
+                "Flash verified"
+            }
+        }
+        FlashJob::Erase => {
+            let _ = tx.send(Msg::Log(format!(
+                "Erase flash: {} / {}",
+                board.board_name(),
+                board.serial
+            )));
+            ops::erase_flash(board, &mut job)?;
+            "Flash erased"
+        }
+    };
+    Ok(format!("{what} in {:.1} s.", start.elapsed().as_secs_f64()))
 }
 
 /// Background job: program the FPGA RAM from a slot.
