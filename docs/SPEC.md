@@ -114,11 +114,12 @@ Návratové kódy: 0 OK, 1 obecná chyba, 2 deska nenalezena, 3 nesouhlasí IDCO
 
 ### 4.2 GUI (egui)
 
+- **Jazyk: pouze angličtina** (GUI, CLI výpisy i chybové hlášky), bez lokalizace.
 - **Hlavní okno**: výběr desky (rozbalovací seznam, automatické obnovení), výběr souboru (dialog + drag&drop,
   poslední soubory), tlačítka *Program RAM*, *Program Flash*, *Verify*, *Erase*, zaškrtávátko *Ověřit po zápisu*,
   průběh, tlačítko *Zrušit*, panel logu.
 - **Záložka Sériový monitor**: port dle vybrané desky, rychlost, text/hex, odeslání řádku, vymazání, uložení.
-- **Nastavení**: světlý/tmavý motiv, měřítko UI, jazyk (CZ/EN), výchozí backend. Ukládá se do konfiguračního
+- **Nastavení**: světlý/tmavý motiv, měřítko UI, výchozí backend. Ukládá se do konfiguračního
   souboru uživatele (`%APPDATA%`, `~/.config`, `~/Library/Application Support`).
 - **O aplikaci**: verze, licence GPL-3.0, poděkování Alchitry (MIT/GPL kód), odkaz na zdrojové kódy.
 - Při chybějícím přístupu k USB (Linux) dialog s nabídkou instalace udev pravidla.
@@ -184,7 +185,6 @@ Vlastní bridge (Vivado 2026.1) odvozený z `au-bridge` / `mb-bridge` (MIT). Det
 
 - Přesné FTDI popisy a typy flash Alchitry desek (ověřit na HW / v EEPROM).
 - IDCODE MB03+ Ultimate na HW.
-- Jazyk GUI: výchozí čeština, nebo angličtina?
 - Inspirace / reference: projekt *openFPGALoader* (spiOverJtag bridge pro mnoho FPGA) – prověřit licenci a použitelnost.
 
 ---
