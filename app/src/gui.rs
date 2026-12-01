@@ -73,6 +73,8 @@ struct LoaderApp {
     show_settings: bool,
     show_about: bool,
     applied_style: Option<(bool, f32)>,
+    known_boards: Vec<String>,
+    last_detect_error: Option<String>,
 }
 
 impl LoaderApp {
@@ -95,6 +97,8 @@ impl LoaderApp {
             show_settings: false,
             show_about: false,
             applied_style: None,
+            known_boards: Vec::new(),
+            last_detect_error: None,
         };
         app.start_detection(cc.egui_ctx.clone());
         app
@@ -192,6 +196,41 @@ impl LoaderApp {
                     }
                 }
             }
+        }
+    }
+
+    /// Log boards appearing / disappearing and detection errors.
+    fn log_board_changes(&mut self) {
+        let boards = self.boards.lock().unwrap().clone();
+        let current: Vec<String> = boards
+            .iter()
+            .map(|b| {
+                format!(
+                    "{} / {} / {} ({})",
+                    b.manufacturer.as_deref().unwrap_or("–"),
+                    b.description,
+                    b.serial,
+                    b.board_name()
+                )
+            })
+            .collect();
+        for c in &current {
+            if !self.known_boards.contains(c) {
+                self.log.push(format!("Board connected: {c}"));
+            }
+        }
+        for k in &self.known_boards {
+            if !current.contains(k) {
+                self.log.push(format!("Board disconnected: {k}"));
+            }
+        }
+        self.known_boards = current;
+        let error = self.detect_error.lock().unwrap().clone();
+        if error != self.last_detect_error {
+            if let Some(e) = &error {
+                self.log.push(format!("Board detection: {e}"));
+            }
+            self.last_detect_error = error;
         }
     }
 
@@ -337,90 +376,103 @@ impl LoaderApp {
         let board = self.selected_board();
         let mut browse: Option<usize> = None;
         let mut changed = false;
-        egui::Grid::new("slots")
-            .num_columns(5)
-            .spacing([8.0, 6.0])
-            .striped(true)
-            .show(ui, |ui| {
-                for i in 0..SLOT_COUNT {
-                    let top_left = ui.cursor().min;
-                    let selected = &mut self.settings.selected_slot;
-                    if ui.radio_value(selected, i, format!("{}", i + 1)).changed() {
-                        changed = true;
-                    }
-                    let slot: &mut Slot = &mut self.settings.slots[i];
-                    if ui
-                        .add(
-                            egui::TextEdit::singleline(&mut slot.name)
-                                .hint_text("name")
-                                .desired_width(130.0),
-                        )
-                        .lost_focus()
-                    {
-                        changed = true;
-                    }
-                    // File + details.
-                    ui.vertical(|ui| {
-                        if slot.path.is_empty() {
-                            ui.weak("(empty – browse or drop a .bit / .bin file)");
-                        } else {
-                            let file_name = Path::new(&slot.path)
-                                .file_name()
-                                .map(|n| n.to_string_lossy().to_string())
-                                .unwrap_or_else(|| slot.path.clone());
-                            ui.label(file_name).on_hover_text(&slot.path);
-                            let info = &self.slot_info[i];
-                            if let Some(e) = &info.error {
-                                ui.colored_label(ui.visuals().error_fg_color, e);
-                            } else {
-                                let mut details = format_size(info.size);
-                                if let Some(m) = info.modified {
-                                    details.push_str(&format!(" · {}", format_time(m)));
+        const BUTTONS_WIDTH: f32 = 170.0;
+        for i in 0..SLOT_COUNT {
+            let stripe = if i % 2 == 1 {
+                ui.visuals().faint_bg_color
+            } else {
+                egui::Color32::TRANSPARENT
+            };
+            let row = egui::Frame::new()
+                .fill(stripe)
+                .inner_margin(egui::Margin::symmetric(4, 3))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if ui
+                            .radio_value(&mut self.settings.selected_slot, i, format!("{}", i + 1))
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                        let slot: &mut Slot = &mut self.settings.slots[i];
+                        if ui
+                            .add(
+                                egui::TextEdit::singleline(&mut slot.name)
+                                    .hint_text("name")
+                                    .desired_width(140.0),
+                            )
+                            .lost_focus()
+                        {
+                            changed = true;
+                        }
+                        // File + details: takes all width except the buttons.
+                        let width = (ui.available_width() - BUTTONS_WIDTH).max(200.0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(width, 0.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_width(width);
+                                if slot.path.is_empty() {
+                                    ui.weak("(empty – browse or drop a .bit / .bin file)");
+                                } else {
+                                    let file_name = Path::new(&slot.path)
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().to_string())
+                                        .unwrap_or_else(|| slot.path.clone());
+                                    ui.add(
+                                        egui::Label::new(egui::RichText::new(file_name).strong())
+                                            .truncate(),
+                                    )
+                                    .on_hover_text(&slot.path);
+                                    let info = &self.slot_info[i];
+                                    if let Some(e) = &info.error {
+                                        ui.colored_label(ui.visuals().error_fg_color, e);
+                                    } else {
+                                        let mut details = format_size(info.size);
+                                        if let Some(m) = info.modified {
+                                            details.push_str(&format!(" · {}", format_time(m)));
+                                        }
+                                        if let Some(h) = &info.header {
+                                            details.push_str(&format!(
+                                                " · {} · {}",
+                                                h.part,
+                                                h.design.split(';').next().unwrap_or("")
+                                            ));
+                                        }
+                                        ui.add(
+                                            egui::Label::new(egui::RichText::new(details).weak())
+                                                .truncate(),
+                                        );
+                                        if let (Some(h), Some(b)) =
+                                            (&info.header, board.as_ref().and_then(|b| b.board))
+                                            && normalize_part(&h.part) != normalize_part(b.fpga)
+                                        {
+                                            ui.colored_label(
+                                                ui.visuals().warn_fg_color,
+                                                format!(
+                                                    "Part {} does not match {} ({})",
+                                                    h.part, b.name, b.fpga
+                                                ),
+                                            );
+                                        }
+                                    }
                                 }
-                                if let Some(h) = &info.header {
-                                    details.push_str(&format!(
-                                        " · {} · {}",
-                                        h.part,
-                                        h.design.split(';').next().unwrap_or("")
-                                    ));
-                                }
-                                ui.weak(details);
-                                if let (Some(h), Some(b)) =
-                                    (&info.header, board.as_ref().and_then(|b| b.board))
-                                    && normalize_part(&h.part) != normalize_part(b.fpga)
-                                {
-                                    ui.colored_label(
-                                        ui.visuals().warn_fg_color,
-                                        format!(
-                                            "Part {} does not match {} ({})",
-                                            h.part, b.name, b.fpga
-                                        ),
-                                    );
-                                }
-                            }
+                            },
+                        );
+                        if ui.button("Browse…").clicked() {
+                            browse = Some(i);
+                        }
+                        if ui
+                            .add_enabled(!slot.path.is_empty(), egui::Button::new("Clear"))
+                            .clicked()
+                        {
+                            *slot = Slot::default();
+                            changed = true;
                         }
                     });
-                    if ui.button("Browse…").clicked() {
-                        browse = Some(i);
-                    }
-                    if ui
-                        .add_enabled(!slot.path.is_empty(), egui::Button::new("Clear"))
-                        .clicked()
-                    {
-                        *slot = Slot::default();
-                        changed = true;
-                    }
-                    let bottom_right = ui.cursor().max;
-                    self.slot_rects[i] = egui::Rect::from_min_max(
-                        top_left,
-                        egui::pos2(
-                            bottom_right.x.max(top_left.x + 600.0),
-                            ui.cursor().min.y + 24.0,
-                        ),
-                    );
-                    ui.end_row();
-                }
-            });
+                });
+            self.slot_rects[i] = row.response.rect;
+        }
         if let Some(i) = browse {
             let mut dialog = rfd::FileDialog::new().add_filter("Bitstream", &["bit", "bin"]);
             if let Some(dir) = Path::new(&self.settings.slots[i].path).parent() {
@@ -551,6 +603,7 @@ impl eframe::App for LoaderApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.apply_style(ctx);
         self.poll_messages();
+        self.log_board_changes();
         self.refresh_slot_info(false);
         self.handle_dropped_files(ctx);
         if self.busy.load(Ordering::Relaxed) {
