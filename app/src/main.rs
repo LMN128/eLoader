@@ -7,7 +7,11 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use eloader_core::{DetectedBoard, Error, detect_boards, open_jtag, select, xilinx};
+use std::path::PathBuf;
+use std::time::Instant;
+
+use eloader_core::bitfile::Bitstream;
+use eloader_core::{DetectedBoard, Error, detect_boards, open_jtag, ops, select, xilinx};
 use eloader_ftdi::d2xx::D2xx;
 
 const VERSION: &str = env!("ELOADER_VERSION");
@@ -37,6 +41,20 @@ enum Command {
         #[arg(long, default_value_t = 1_000_000)]
         freq: u32,
     },
+    /// Program the FPGA RAM (volatile) with a .bit or .bin file.
+    Ram {
+        /// Bitstream file (.bit or .bin).
+        file: PathBuf,
+        /// Board index or serial number.
+        #[arg(short, long, default_value = "0")]
+        device: String,
+        /// JTAG clock in Hz.
+        #[arg(long, default_value_t = 10_000_000)]
+        freq: u32,
+        /// Ignore a part mismatch in the .bit header (the IDCODE is always checked).
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 /// Exit codes (docs/SPEC.md, 4.1).
@@ -59,6 +77,12 @@ fn main() -> ExitCode {
         }
         Some(Command::List { json }) => cmd_list(json),
         Some(Command::Info { device, freq }) => cmd_info(&device, freq),
+        Some(Command::Ram {
+            file,
+            device,
+            freq,
+            force,
+        }) => cmd_ram(&file, &device, freq, force),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -66,7 +90,7 @@ fn main() -> ExitCode {
             eprintln!("Error: {e:#}");
             let code = match e.downcast_ref::<Error>() {
                 Some(Error::NoBoard | Error::BoardNotFound(_)) => exit::NOT_FOUND,
-                Some(Error::IdcodeMismatch { .. }) => exit::MISMATCH,
+                Some(Error::IdcodeMismatch { .. } | Error::PartMismatch { .. }) => exit::MISMATCH,
                 _ => exit::ERROR,
             };
             ExitCode::from(code)
@@ -158,6 +182,64 @@ fn cmd_info(device: &str, freq: u32) -> Result<()> {
             .into());
         }
     }
+    Ok(())
+}
+
+fn print_bitstream(path: &std::path::Path, b: &Bitstream) {
+    println!(
+        "File: {} ({} bytes of configuration data)",
+        path.display(),
+        b.data.len()
+    );
+    if let Some(h) = &b.header {
+        println!("      design {}", h.design);
+        println!("      part   {}", h.part);
+        println!("      built  {} {}", h.date, h.time);
+    }
+}
+
+fn progress_bar(len: u64, label: &str) -> indicatif::ProgressBar {
+    let pb = indicatif::ProgressBar::new(len);
+    pb.set_style(
+        indicatif::ProgressStyle::with_template(
+            "{msg:10} [{bar:40}] {percent:>3}% {bytes}/{total_bytes} {bytes_per_sec}",
+        )
+        .unwrap()
+        .progress_chars("=> "),
+    );
+    pb.set_message(label.to_string());
+    pb
+}
+
+fn cmd_ram(file: &std::path::Path, device: &str, freq: u32, force: bool) -> Result<()> {
+    let bitstream = Bitstream::load(file)?;
+    print_bitstream(file, &bitstream);
+
+    let boards = detect_boards(true)?;
+    let board = select(&boards, device)?;
+    print_board(board);
+
+    let mut jtag = open_jtag(board, freq).context("cannot open JTAG channel")?;
+    let identity = ops::check_idcode(&mut jtag, board)?;
+    println!("        IDCODE {:08X} ({})", identity.idcode, identity.part);
+    if let Err(e) = ops::check_bitstream_part(&bitstream, board, identity) {
+        if force {
+            println!("Warning: {e}");
+        } else {
+            return Err(e.into());
+        }
+    }
+
+    let start = Instant::now();
+    let pb = progress_bar(bitstream.data.len() as u64, "RAM");
+    let result = xilinx::program_ram(&mut jtag, &bitstream.data, |n| pb.set_position(n as u64));
+    pb.finish_and_clear();
+    result?;
+    println!(
+        "FPGA configured (DONE) in {:.1} s at {:.1} MHz JTAG.",
+        start.elapsed().as_secs_f64(),
+        jtag.frequency() as f64 / 1e6
+    );
     Ok(())
 }
 

@@ -3,8 +3,10 @@
 //
 //! Boards, board detection and FPGA operations for eLeMeNt Loader.
 
+pub mod bitfile;
 pub mod boards;
 pub mod detect;
+pub mod ops;
 pub mod xilinx;
 
 pub use boards::{BOARDS, Board};
@@ -28,6 +30,8 @@ pub enum Error {
         read: u32,
         read_part: &'static str,
     },
+    #[error("bitstream is for {file}, but the board has {board} (use --force to override)")]
+    PartMismatch { file: String, board: String },
     #[error("{0}")]
     Other(String),
 }
