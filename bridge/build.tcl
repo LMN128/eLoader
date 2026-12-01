@@ -72,6 +72,8 @@ proc build_variant {name part make_project} {
     file delete -force $work
     file mkdir $work
     puts "Work folder: $work"
+    # Vivado writes its .Xil scratch folder into the current directory; keep it out of OneDrive.
+    cd $work
     set rtl [file join $work eloader_bridge.v]
     file copy -force [file join $script_dir rtl eloader_bridge.v] $rtl
 
@@ -131,6 +133,7 @@ proc build_variant {name part make_project} {
         close_project
         puts "Project: [file join $prj_dir eloader_bridge_$name.xpr]"
     }
+    cd [work_root]
     file delete -force $work
     puts "=== $name done: [file join $script_dir bin $name.bin] ==="
 }
