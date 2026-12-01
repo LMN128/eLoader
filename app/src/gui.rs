@@ -401,7 +401,7 @@ impl LoaderApp {
                                     .hint_text("name")
                                     .desired_width(140.0),
                             )
-                            .lost_focus()
+                            .changed()
                         {
                             changed = true;
                         }

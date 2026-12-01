@@ -30,6 +30,7 @@ pnpm-debug.log*
 *.deb
 *.rpm
 /release/
+eloader-settings.json
 /out/
 
 # ---------- Vivado (bridge bitstream) ----------
@@ -99,3 +100,4 @@ $RECYCLE.BIN/
 # ---------- Local sync / release output ----------
 .sync/
 /release/
+eloader-settings.json

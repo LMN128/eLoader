@@ -19,7 +19,8 @@ eloader --help
 
 Each board is shown as manufacturer / product description / serial number, as stored in the FTDI EEPROM.
 
-Windows: keep `ftd2xx.dll` next to `eloader.exe`. The executable is not signed yet; if SmartScreen
+Windows: keep `ftd2xx.dll` next to `eloader.exe`. Settings and file slots are saved in
+`eloader-settings.json` in the same folder. The executable is not signed yet; if SmartScreen
 appears, choose *More info → Run anyway*.
 
 ## Building

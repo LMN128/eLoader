@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (c) 2026 8BC
 //
-//! User settings (file slots, theme, …) stored as JSON in the user config directory.
+//! User settings (file slots, theme, …) stored as JSON next to the executable.
 
 use std::path::PathBuf;
 
@@ -45,24 +45,27 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// `%APPDATA%\eLeMeNt Loader\settings.json`, `~/.config/eloader/settings.json`, …
+    /// `eloader-settings.json` next to the executable (portable: settings travel with the exe).
     pub fn path() -> Option<PathBuf> {
-        #[cfg(windows)]
-        let base = std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("eLeMeNt Loader"));
-        #[cfg(target_os = "macos")]
-        let base = std::env::var_os("HOME")
-            .map(|h| PathBuf::from(h).join("Library/Application Support/eLeMeNt Loader"));
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let base = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-            .map(|p| p.join("eloader"));
-        base.map(|b| b.join("settings.json"))
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|dir| dir.join("eloader-settings.json")))
     }
 
     pub fn load() -> Settings {
         let mut s: Settings = Self::path()
             .and_then(|p| std::fs::read_to_string(p).ok())
+            // One-time migration from the location used by v1.08 / v1.09.
+            .or_else(|| {
+                std::env::var_os("APPDATA").and_then(|a| {
+                    std::fs::read_to_string(
+                        PathBuf::from(a)
+                            .join("eLeMeNt Loader")
+                            .join("settings.json"),
+                    )
+                    .ok()
+                })
+            })
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default();
         s.slots.resize(SLOT_COUNT, Slot::default());

@@ -160,8 +160,8 @@ Exit codes: 0 OK, 1 general error, 2 board not found, 3 IDCODE / board type mism
 - **Main window**: board list (auto refresh, display per 2.3), file slots (4.3), buttons *Program RAM*,
   *Program Flash*, *Verify*, *Erase*, checkbox *Verify after programming*, progress bar, *Cancel* button, log panel.
 - **Serial monitor tab**: port of the selected board, baud rate, text/hex, send line, clear, save.
-- **Settings**: light/dark theme, UI scale, default backend. Stored in the user config file
-  (`%APPDATA%`, `~/.config`, `~/Library/Application Support`).
+- **Settings**: light/dark theme, UI scale, default backend. Stored together with the slots in
+  `eloader-settings.json` next to the executable (portable – the settings travel with the program folder).
 - **About**: version, GPL-3.0 licence, credits to Alchitry (MIT/GPL code), link to the source code.
 - If USB access is missing (Linux), a dialog offers to install the udev rule.
 
@@ -172,7 +172,7 @@ Exit codes: 0 OK, 1 general error, 2 board not found, 3 IDCODE / board type mism
   Each slot has a browse button (drag & drop onto the row works too) and a clear button.
 - Each slot shows: file name, size, modification date, for `.bit` the part and design from the header; a warning if
   the file does not exist or its part does not match the selected board.
-- Slots and the selected slot are stored in the settings and restored on start.
+- Slots (path + name) and the selected slot are stored in the settings immediately and restored on start.
 - The file is re-read every time an operation starts (picks up a fresh Vivado build without re-selecting it).
 - CLI: `eloader flash --slot <1-8>` (same for `ram`, `verify`); `eloader slots` lists the slots,
   `eloader slots set <n> <path> [--name <text>]`, `eloader slots clear <n>`.
