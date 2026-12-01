@@ -42,12 +42,18 @@ const BRIDGES: &[(&str, &[u8])] = &[
 const BRIDGE_ID_MAGIC: u32 = 0x454C_4200;
 const BRIDGE_PROTOCOL: u8 = 1;
 
-/// JTAG clock for bridge loading (RAM programming) and for SPI transactions.
+/// JTAG clock for bridge loading (RAM programming).
 pub const BRIDGE_LOAD_FREQ_HZ: u32 = 30_000_000;
-pub const SPI_FREQ_HZ: u32 = 10_000_000;
+/// SPI clock for transactions that read MISO (TDO round trip limits the speed).
+pub const SPI_READ_FREQ_HZ: u32 = 10_000_000;
+/// SPI clock for write-only transactions (erase / program commands).
+pub const SPI_WRITE_FREQ_HZ: u32 = 30_000_000;
+/// Check the flash status after this many paced page programs.
+const PAGES_PER_STATUS_CHECK: usize = 64;
 
 const PAGE_SIZE: usize = 256;
 const SECTOR_SIZE: usize = 4096;
+const BLOCK_SIZE: usize = 64 * 1024;
 /// Bytes per read transaction.
 const READ_CHUNK: usize = 64 * 1024;
 
@@ -58,6 +64,7 @@ mod cmd {
     pub const RDSR: u8 = 0x05;
     pub const WREN: u8 = 0x06;
     pub const SECTOR_ERASE_4K: u8 = 0x20;
+    pub const BLOCK_ERASE_64K: u8 = 0xD8;
     pub const ULBPR: u8 = 0x98; // SST26: global block protection unlock
     pub const JEDEC_ID: u8 = 0x9F;
     pub const CHIP_ERASE: u8 = 0xC7;
@@ -99,6 +106,8 @@ pub struct FlashInfo {
     pub sst26: bool,
     /// Read-data delay (bits) found during calibration.
     pub read_offset: usize,
+    /// Worst-case page program time (datasheet), used to pace writes without polling.
+    pub page_program_us: u32,
 }
 
 impl FlashInfo {
@@ -125,6 +134,16 @@ fn manufacturer_name(id: u8) -> &'static str {
         0xC8 => "GigaDevice",
         0x1F => "Adesto",
         _ => "Unknown",
+    }
+}
+
+/// Maximum page program time from the datasheets (conservative default for unknown parts).
+fn page_program_time_us(id: [u8; 3]) -> u32 {
+    match id[0] {
+        0xBF => 1_500, // SST26VF: 1.5 ms max
+        0xEF => 3_000, // Winbond W25Q: 3 ms max
+        0xC2 => 3_000, // Macronix MX25L: 3 ms max (typ. 0.7)
+        _ => 5_000,    // Micron / ISSI / others: up to 5 ms
     }
 }
 
@@ -185,7 +204,7 @@ impl Bridge {
         let total = image.len();
         xilinx::program_ram(&mut jtag, image, |n| progress(Phase::Bridge, n, total))?;
 
-        jtag.set_frequency(SPI_FREQ_HZ)?;
+        jtag.set_frequency(SPI_READ_FREQ_HZ)?;
         jtag.shift_ir(xilinx::IR_LEN, &[instr::USER2])?;
         let id = jtag.shift_dr_read(32, &[0; 4])?;
         let id = u32::from_le_bytes([id[0], id[1], id[2], id[3]]);
@@ -210,15 +229,32 @@ impl Bridge {
         Ok(bridge)
     }
 
-    /// One SPI transaction without reading.
+    fn set_clock(&mut self, hz: u32) -> Result<()> {
+        if self.jtag.frequency() != hz {
+            self.jtag.set_frequency(hz)?;
+        }
+        Ok(())
+    }
+
+    /// One SPI transaction without reading (queued, no USB round trip).
     fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        self.set_clock(SPI_WRITE_FREQ_HZ)?;
         let (bits, tdi) = mosi_bits(bytes, 0);
         self.jtag.shift_dr(bits, &tdi, |_| {})?;
         Ok(())
     }
 
+    /// Wait `us` microseconds by clocking TCK in Run-Test/Idle (chip select stays high).
+    /// The delay is executed by the FTDI chip, so it costs no USB round trip.
+    fn delay_us(&mut self, us: u32) -> Result<()> {
+        let clocks = (self.jtag.frequency() as u64 * us as u64 / 1_000_000) as u32;
+        self.jtag.idle_clocks(clocks.max(8))?;
+        Ok(())
+    }
+
     /// One SPI transaction: send `bytes`, then clock `read_len` bytes in.
     fn transfer(&mut self, bytes: &[u8], read_len: usize) -> Result<Vec<u8>> {
+        self.set_clock(SPI_READ_FREQ_HZ)?;
         let mut out = bytes.to_vec();
         out.resize(bytes.len() + read_len, 0xFF);
         let (bits, tdi) = mosi_bits(&out, self.read_offset);
@@ -253,6 +289,7 @@ impl Bridge {
                     size: flash_size(a).unwrap(),
                     sst26: a[0] == 0xBF && a[1] == 0x26,
                     read_offset: offset,
+                    page_program_us: page_program_time_us(a),
                 });
             }
         }
@@ -300,49 +337,70 @@ impl Bridge {
         Ok(())
     }
 
-    /// Erase the 4 KB sectors covering `len` bytes from address 0.
+    /// Erase the range `0..len`: 64 KB blocks where possible, 4 KB sectors elsewhere.
+    ///
+    /// SST26 parts have smaller (8 / 32 KB) protection blocks in the first and last
+    /// 64 KB, so those areas are always erased with 4 KB sectors.
     pub fn erase_range(
         &mut self,
+        flash: &FlashInfo,
         len: usize,
         progress: Progress,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        let sectors = len.div_ceil(SECTOR_SIZE);
-        for s in 0..sectors {
+        let end = len.div_ceil(SECTOR_SIZE) * SECTOR_SIZE;
+        for (addr, size) in erase_plan(flash, len) {
             check_cancel(cancel)?;
-            let a = (s * SECTOR_SIZE) as u32;
+            let a = addr as u32;
+            let op = if size == BLOCK_SIZE {
+                cmd::BLOCK_ERASE_64K
+            } else {
+                cmd::SECTOR_ERASE_4K
+            };
             self.write(&[cmd::WREN])?;
-            self.write(&[
-                cmd::SECTOR_ERASE_4K,
-                (a >> 16) as u8,
-                (a >> 8) as u8,
-                a as u8,
-            ])?;
-            self.wait_ready(Duration::from_secs(2))?;
-            progress(Phase::Erase, s + 1, sectors);
+            self.write(&[op, (a >> 16) as u8, (a >> 8) as u8, a as u8])?;
+            self.wait_ready(Duration::from_secs(5))?;
+            progress(Phase::Erase, addr + size, end);
         }
         Ok(())
     }
 
     /// Program `data` from address 0 (the range must be erased).
-    pub fn program(&mut self, data: &[u8], progress: Progress, cancel: &AtomicBool) -> Result<()> {
+    ///
+    /// Pages are paced with the datasheet page program time (executed by the FTDI chip)
+    /// instead of polling the status register after every page; the status is checked
+    /// every few pages and at the end, and the verify pass catches any failure.
+    pub fn program(
+        &mut self,
+        flash: &FlashInfo,
+        data: &[u8],
+        progress: Progress,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let mut since_check = 0;
         for (i, page) in data.chunks(PAGE_SIZE).enumerate() {
             check_cancel(cancel)?;
-            let a = (i * PAGE_SIZE) as u32;
             if page.iter().all(|&b| b == 0xFF) {
                 continue; // erased already
             }
+            let a = (i * PAGE_SIZE) as u32;
             let mut tx = vec![cmd::PAGE_PROGRAM, (a >> 16) as u8, (a >> 8) as u8, a as u8];
             tx.extend_from_slice(page);
             self.write(&[cmd::WREN])?;
             self.write(&tx)?;
-            self.wait_ready(Duration::from_millis(100))?;
-            progress(
-                Phase::Write,
-                (i * PAGE_SIZE + page.len()).min(data.len()),
-                data.len(),
-            );
+            self.delay_us(flash.page_program_us)?;
+            since_check += 1;
+            if since_check >= PAGES_PER_STATUS_CHECK {
+                since_check = 0;
+                self.wait_ready(Duration::from_millis(100))?;
+                progress(
+                    Phase::Write,
+                    (i * PAGE_SIZE + page.len()).min(data.len()),
+                    data.len(),
+                );
+            }
         }
+        self.wait_ready(Duration::from_millis(100))?;
         progress(Phase::Write, data.len(), data.len());
         Ok(())
     }
@@ -395,6 +453,22 @@ impl Bridge {
     }
 }
 
+/// Erase steps (address, size) covering `0..len`.
+fn erase_plan(flash: &FlashInfo, len: usize) -> Vec<(usize, usize)> {
+    let end = len.div_ceil(SECTOR_SIZE) * SECTOR_SIZE;
+    let mut steps = Vec::new();
+    let mut a = 0usize;
+    while a < end {
+        let block_ok = a.is_multiple_of(BLOCK_SIZE)
+            && a + BLOCK_SIZE <= end
+            && !(flash.sst26 && (a < BLOCK_SIZE || a + BLOCK_SIZE > flash.size - BLOCK_SIZE));
+        let size = if block_ok { BLOCK_SIZE } else { SECTOR_SIZE };
+        steps.push((a, size));
+        a += size;
+    }
+    steps
+}
+
 fn check_cancel(cancel: &AtomicBool) -> Result<()> {
     if cancel.load(Ordering::Relaxed) {
         Err(Error::Cancelled)
@@ -439,6 +513,27 @@ mod tests {
             }
         }
         assert_eq!(miso_bytes(&tdo, 9, 1), vec![0xBF]);
+    }
+
+    #[test]
+    fn erase_plan_uses_blocks() {
+        let sst = FlashInfo {
+            jedec_id: [0xBF, 0x26, 0x43],
+            manufacturer: "Microchip/SST",
+            size: 8 << 20,
+            sst26: true,
+            read_offset: 1,
+            page_program_us: 1500,
+        };
+        let plan = erase_plan(&sst, 2_856_996);
+        // First 64 KB in 4 KB sectors, then 64 KB blocks, tail in sectors.
+        assert!(plan[..16].iter().all(|&(_, s)| s == SECTOR_SIZE));
+        assert_eq!(plan[16], (BLOCK_SIZE, BLOCK_SIZE));
+        let covered: usize = plan.iter().map(|&(_, s)| s).sum();
+        assert_eq!(covered, 2_856_996usize.div_ceil(SECTOR_SIZE) * SECTOR_SIZE);
+        // Contiguous.
+        assert!(plan.windows(2).all(|w| w[0].0 + w[0].1 == w[1].0));
+        assert!(plan.len() < 80, "{} steps", plan.len());
     }
 
     #[test]

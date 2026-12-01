@@ -50,6 +50,27 @@ pub fn run() -> anyhow::Result<()> {
     .map_err(|e| anyhow::anyhow!("GUI error: {e}"))
 }
 
+/// Progress of the running job.
+struct ProgressState {
+    phase: String,
+    fraction: f32,
+    phase_start: Instant,
+    job_start: Instant,
+    done_phases: Vec<String>,
+}
+
+/// Bar color per phase.
+fn phase_color(phase: &str) -> egui::Color32 {
+    match phase {
+        "Bridge" => egui::Color32::from_rgb(90, 110, 150),
+        "Erase" => egui::Color32::from_rgb(200, 120, 30),
+        "Write" => egui::Color32::from_rgb(40, 110, 200),
+        "Verify" => egui::Color32::from_rgb(40, 150, 90),
+        "Read" => egui::Color32::from_rgb(40, 150, 150),
+        _ => egui::Color32::from_rgb(130, 80, 190), // RAM
+    }
+}
+
 /// Messages from background threads to the UI.
 enum Msg {
     Log(String),
@@ -76,7 +97,9 @@ struct LoaderApp {
     last_slot_refresh: Instant,
     slot_rects: Vec<egui::Rect>,
     log: Vec<String>,
-    progress: Option<(f32, String)>,
+    progress: Option<ProgressState>,
+    /// Outcome of the last job (shown in the progress area for a while).
+    last_result: Option<(bool, String, Instant)>,
     busy: Arc<AtomicBool>,
     cancel: Arc<AtomicBool>,
     confirm_erase: bool,
@@ -105,6 +128,7 @@ impl LoaderApp {
             slot_rects: vec![egui::Rect::NOTHING; SLOT_COUNT],
             log: vec![format!("eLeMeNt Loader {VERSION}")],
             progress: None,
+            last_result: None,
             busy: Arc::new(AtomicBool::new(false)),
             cancel: Arc::new(AtomicBool::new(false)),
             confirm_erase: false,
@@ -319,13 +343,35 @@ impl LoaderApp {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 Msg::Log(line) => self.log.push(line),
-                Msg::Progress(f, label) => self.progress = Some((f, label)),
+                Msg::Progress(f, label) => {
+                    let now = Instant::now();
+                    let state = self.progress.get_or_insert_with(|| ProgressState {
+                        phase: label.clone(),
+                        fraction: 0.0,
+                        phase_start: now,
+                        job_start: now,
+                        done_phases: Vec::new(),
+                    });
+                    if state.phase != label {
+                        let finished = std::mem::replace(&mut state.phase, label);
+                        state.done_phases.push(finished);
+                        state.phase_start = now;
+                    }
+                    state.fraction = f.clamp(0.0, 1.0);
+                }
                 Msg::Finished(result) => {
                     self.progress = None;
                     self.busy.store(false, Ordering::Relaxed);
                     match result {
-                        Ok(text) => self.log.push(text),
-                        Err(e) => self.log.push(format!("Error: {e}")),
+                        Ok(text) => {
+                            self.last_result = Some((true, text.clone(), Instant::now()));
+                            self.log.push(text);
+                        }
+                        Err(e) => {
+                            self.last_result =
+                                Some((false, format!("Failed: {e}"), Instant::now()));
+                            self.log.push(format!("Error: {e}"));
+                        }
                     }
                 }
             }
@@ -366,6 +412,8 @@ impl LoaderApp {
             return;
         }
         self.busy.store(true, Ordering::Relaxed);
+        self.last_result = None;
+        self.progress = None;
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let result = program_ram_job(&board, &slot, &tx).map_err(|e| format!("{e:#}"));
@@ -386,6 +434,8 @@ impl LoaderApp {
         }
         let verify = self.settings.verify_after_programming;
         self.busy.store(true, Ordering::Relaxed);
+        self.last_result = None;
+        self.progress = None;
         self.cancel.store(false, Ordering::Relaxed);
         let tx = self.tx.clone();
         let cancel = self.cancel.clone();
@@ -616,14 +666,88 @@ impl LoaderApp {
                 self.save_settings();
             }
         });
-        if let Some((f, label)) = &self.progress {
+        ui.add_space(6.0);
+        self.ui_progress(ui, busy);
+    }
+
+    /// Large progress "thermometer": phase steps, thick colored bar, percentage, time and ETA.
+    fn ui_progress(&mut self, ui: &mut egui::Ui, busy: bool) {
+        const BAR_HEIGHT: f32 = 34.0;
+        let width = ui.available_width();
+        if let Some(p) = &self.progress {
+            // Phase steps: done ✔, current highlighted.
+            ui.horizontal(|ui| {
+                for done in &p.done_phases {
+                    ui.label(
+                        egui::RichText::new(format!("✔ {done}"))
+                            .color(egui::Color32::from_rgb(80, 180, 90)),
+                    );
+                    ui.weak("›");
+                }
+                ui.label(
+                    egui::RichText::new(&p.phase)
+                        .strong()
+                        .size(16.0)
+                        .color(phase_color(&p.phase)),
+                );
+            });
+            let percent = p.fraction * 100.0;
+            let phase_elapsed = p.phase_start.elapsed().as_secs_f32();
+            let eta = if p.fraction > 0.02 {
+                let remaining = phase_elapsed / p.fraction * (1.0 - p.fraction);
+                format!(" · {:.0} s left", remaining.ceil())
+            } else {
+                String::new()
+            };
+            let text = egui::RichText::new(format!(
+                "{} {percent:.0} %{eta} · total {:.0} s",
+                p.phase,
+                p.job_start.elapsed().as_secs_f32()
+            ))
+            .size(16.0)
+            .strong()
+            .color(egui::Color32::WHITE);
             ui.add(
-                egui::ProgressBar::new(*f)
-                    .text(format!("{label} {:.0} %", f * 100.0))
-                    .animate(true),
+                egui::ProgressBar::new(p.fraction)
+                    .desired_width(width)
+                    .desired_height(BAR_HEIGHT)
+                    .fill(phase_color(&p.phase))
+                    .corner_radius(6.0)
+                    .text(text),
             );
         } else if busy {
-            ui.add(egui::ProgressBar::new(0.0).text("Working…").animate(true));
+            ui.add(
+                egui::ProgressBar::new(0.0)
+                    .desired_width(width)
+                    .desired_height(BAR_HEIGHT)
+                    .corner_radius(6.0)
+                    .animate(true)
+                    .text(egui::RichText::new("Working…").size(16.0).strong()),
+            );
+        } else if let Some((ok, text, at)) = &self.last_result {
+            // Keep the result visible for 15 s.
+            if at.elapsed() < Duration::from_secs(15) {
+                let color = if *ok {
+                    egui::Color32::from_rgb(46, 140, 70)
+                } else {
+                    egui::Color32::from_rgb(180, 50, 50)
+                };
+                ui.add(
+                    egui::ProgressBar::new(1.0)
+                        .desired_width(width)
+                        .desired_height(BAR_HEIGHT)
+                        .fill(color)
+                        .corner_radius(6.0)
+                        .text(
+                            egui::RichText::new(format!("{} {text}", if *ok { "✔" } else { "✘" }))
+                                .size(16.0)
+                                .strong()
+                                .color(egui::Color32::WHITE),
+                        ),
+                );
+            } else {
+                self.last_result = None;
+            }
         }
     }
 

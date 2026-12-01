@@ -123,9 +123,9 @@ pub fn program_flash(
     }
     bridge.unlock(&flash)?;
     (job.log)(format!("Erasing {} kB...", data.len().div_ceil(4096) * 4));
-    bridge.erase_range(data.len(), &mut *job.progress, job.cancel)?;
+    bridge.erase_range(&flash, data.len(), &mut *job.progress, job.cancel)?;
     (job.log)(format!("Writing {} bytes...", data.len()));
-    bridge.program(data, &mut *job.progress, job.cancel)?;
+    bridge.program(&flash, data, &mut *job.progress, job.cancel)?;
     if verify {
         (job.log)("Verifying...".into());
         bridge.verify(data, &mut *job.progress, job.cancel)?;
