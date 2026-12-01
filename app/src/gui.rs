@@ -432,7 +432,10 @@ impl LoaderApp {
             self.log.push("The selected slot is empty.".into());
             return;
         }
-        let verify = self.settings.verify_after_programming;
+        let options = ops::FlashOptions {
+            verify: self.settings.verify_after_programming,
+            erase_all: self.settings.erase_whole_flash,
+        };
         self.busy.store(true, Ordering::Relaxed);
         self.last_result = None;
         self.progress = None;
@@ -441,7 +444,7 @@ impl LoaderApp {
         let cancel = self.cancel.clone();
         std::thread::spawn(move || {
             let result =
-                flash_job(kind, &board, &slot, verify, &tx, &cancel).map_err(|e| format!("{e:#}"));
+                flash_job(kind, &board, &slot, options, &tx, &cancel).map_err(|e| format!("{e:#}"));
             let _ = tx.send(Msg::Finished(result));
         });
     }
@@ -665,6 +668,13 @@ impl LoaderApp {
             {
                 self.save_settings();
             }
+            if self.settings.erase_whole_flash {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    "⚠ Whole flash is erased before programming",
+                )
+                .on_hover_text("Settings → Erase whole flash before programming");
+            }
         });
         ui.add_space(6.0);
         self.ui_progress(ui, busy);
@@ -783,6 +793,17 @@ impl LoaderApp {
                     .checkbox(&mut self.settings.dark_theme, "Dark theme")
                     .changed();
                 changed |= ui
+                    .checkbox(
+                        &mut self.settings.erase_whole_flash,
+                        "Erase whole flash before programming",
+                    )
+                    .on_hover_text(
+                        "Uses Chip Erase instead of erasing only the bitstream area.\n\
+                     Faster on SST26 flash, slower on most others.\n\
+                     WARNING: also erases any data stored after the bitstream.",
+                    )
+                    .changed();
+                changed |= ui
                     .add(
                         egui::Slider::new(&mut self.settings.ui_scale, 0.75..=2.0)
                             .text("UI scale")
@@ -898,7 +919,7 @@ fn flash_job(
     kind: FlashJob,
     board: &DetectedBoard,
     slot: &Slot,
-    verify: bool,
+    options: ops::FlashOptions,
     tx: &Sender<Msg>,
     cancel: &AtomicBool,
 ) -> anyhow::Result<String> {
@@ -944,7 +965,7 @@ fn flash_job(
                 anyhow::bail!("bitstream is for {}, but the board has {}", h.part, b.fpga);
             }
             if kind == FlashJob::Program {
-                ops::program_flash(board, &bitstream.data, verify, &mut job)?;
+                ops::program_flash(board, &bitstream.data, options, &mut job)?;
                 "Flash programmed"
             } else {
                 ops::verify_flash(board, &bitstream.data, &mut job)?;

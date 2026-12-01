@@ -106,11 +106,21 @@ fn finish(bridge: Bridge, job: &mut Job) -> Result<()> {
     Ok(())
 }
 
-/// Erase the needed sectors, program `data`, optionally verify, reboot the FPGA.
+/// Options for [`program_flash`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FlashOptions {
+    /// Read back and compare after programming.
+    pub verify: bool,
+    /// Erase the whole chip (Chip Erase) instead of only the range of the bitstream.
+    /// Faster on SST26, but destroys any user data stored after the bitstream.
+    pub erase_all: bool,
+}
+
+/// Erase, program `data`, optionally verify, reboot the FPGA.
 pub fn program_flash(
     board: &DetectedBoard,
     data: &[u8],
-    verify: bool,
+    options: FlashOptions,
     job: &mut Job,
 ) -> Result<()> {
     let (mut bridge, flash) = open_bridge(board, job)?;
@@ -122,11 +132,16 @@ pub fn program_flash(
         )));
     }
     bridge.unlock(&flash)?;
-    (job.log)(format!("Erasing {} kB...", data.len().div_ceil(4096) * 4));
-    bridge.erase_range(&flash, data.len(), &mut *job.progress, job.cancel)?;
+    if options.erase_all {
+        (job.log)("Erasing the whole flash...".into());
+        bridge.erase_chip(&mut *job.progress)?;
+    } else {
+        (job.log)(format!("Erasing {} kB...", data.len().div_ceil(4096) * 4));
+        bridge.erase_range(&flash, data.len(), &mut *job.progress, job.cancel)?;
+    }
     (job.log)(format!("Writing {} bytes...", data.len()));
     bridge.program(&flash, data, &mut *job.progress, job.cancel)?;
-    if verify {
+    if options.verify {
         (job.log)("Verifying...".into());
         bridge.verify(data, &mut *job.progress, job.cancel)?;
         (job.log)("Verify OK.".into());

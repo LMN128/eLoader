@@ -36,6 +36,8 @@ pub struct Settings {
     pub dark_theme: bool,
     pub ui_scale: f32,
     pub verify_after_programming: bool,
+    /// Chip Erase before Program Flash (destroys data stored after the bitstream).
+    pub erase_whole_flash: bool,
     /// Key (serial|description) of the last selected board.
     pub last_board_serial: String,
     /// Last window geometry (when not maximized).
@@ -51,6 +53,7 @@ impl Default for Settings {
             dark_theme: true,
             ui_scale: 1.0,
             verify_after_programming: true,
+            erase_whole_flash: false,
             last_board_serial: String::new(),
             window: None,
             window_maximized: false,

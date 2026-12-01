@@ -68,6 +68,9 @@ enum Command {
         /// Skip the read-back verification.
         #[arg(long)]
         no_verify: bool,
+        /// Erase the whole flash first (Chip Erase) - destroys data stored after the bitstream.
+        #[arg(long)]
+        erase_all: bool,
         /// Ignore a part mismatch in the .bit header (the IDCODE is always checked).
         #[arg(long)]
         force: bool,
@@ -127,8 +130,17 @@ fn main() -> ExitCode {
             file,
             device,
             no_verify,
+            erase_all,
             force,
-        }) => cmd_flash(&file, &device, !no_verify, force),
+        }) => cmd_flash(
+            &file,
+            &device,
+            ops::FlashOptions {
+                verify: !no_verify,
+                erase_all,
+            },
+            force,
+        ),
         Some(Command::Verify { file, device }) => cmd_verify(&file, &device),
         Some(Command::Erase { device }) => cmd_erase(&device),
         Some(Command::Read { file, size, device }) => cmd_read(&file, size, &device),
@@ -389,9 +401,14 @@ fn run_job<T>(f: impl FnOnce(&mut ops::Job) -> eloader_core::Result<T>) -> Resul
     Ok(value)
 }
 
-fn cmd_flash(file: &std::path::Path, device: &str, verify: bool, force: bool) -> Result<()> {
+fn cmd_flash(
+    file: &std::path::Path,
+    device: &str,
+    options: ops::FlashOptions,
+    force: bool,
+) -> Result<()> {
     let (bitstream, board) = prepare(file, device, force)?;
-    run_job(|job| ops::program_flash(&board, &bitstream.data, verify, job))
+    run_job(|job| ops::program_flash(&board, &bitstream.data, options, job))
 }
 
 fn cmd_verify(file: &std::path::Path, device: &str) -> Result<()> {
