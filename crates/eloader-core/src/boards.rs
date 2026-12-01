@@ -76,7 +76,7 @@ pub static BOARDS: &[Board] = &[
     },
     Board {
         id: "mb03u",
-        name: "8BC MB03+ Ultimate",
+        name: "MB03+ Ultimate",
         ftdi_description: "MB03+ Ultimate",
         fpga: "xc7s50fgga484-1",
         // TODO: verify on hardware.
@@ -85,7 +85,7 @@ pub static BOARDS: &[Board] = &[
     },
     Board {
         id: "retrocorex",
-        name: "8BC RetroCoreX",
+        name: "RetroCoreX",
         // EEPROM: manufacturer "LMN128", product description "RCX".
         ftdi_description: "RCX",
         fpga: "xc7a100tfgg484-1",

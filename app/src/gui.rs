@@ -343,27 +343,9 @@ impl LoaderApp {
             self.selected_serial = boards[0].key();
         }
         ui.horizontal_wrapped(|ui| {
-            for b in &boards {
+            for (i, b) in boards.iter().enumerate() {
                 let selected = b.key() == self.selected_serial;
-                let mut text = format!(
-                    "{}\n    {}\n        {}\n{}",
-                    b.manufacturer.as_deref().unwrap_or("–"),
-                    b.description,
-                    if b.serial.is_empty() {
-                        "(no serial number)"
-                    } else {
-                        &b.serial
-                    },
-                    b.board_name()
-                );
-                if b.in_use {
-                    text.push_str("  [in use]");
-                }
-                let response = ui.add(egui::Button::selectable(
-                    selected,
-                    egui::RichText::new(text).monospace(),
-                ));
-                if response.clicked() && !selected {
+                if board_card(ui, i, b, selected).clicked() && !selected {
                     self.selected_serial = b.key();
                     self.save_settings();
                 }
@@ -675,6 +657,83 @@ fn program_ram_job(board: &DetectedBoard, slot: &Slot, tx: &Sender<Msg>) -> anyh
         start.elapsed().as_secs_f64(),
         jtag.frequency() as f64 / 1e6
     ))
+}
+
+/// One board as a clickable card with labelled rows.
+fn board_card(
+    ui: &mut egui::Ui,
+    index: usize,
+    b: &DetectedBoard,
+    selected: bool,
+) -> egui::Response {
+    let visuals = ui.visuals().clone();
+    let (fill, stroke) = if selected {
+        (
+            visuals.selection.bg_fill.gamma_multiply(0.35),
+            visuals.selection.stroke,
+        )
+    } else {
+        (
+            visuals.faint_bg_color,
+            visuals.widgets.noninteractive.bg_stroke,
+        )
+    };
+    let inner = egui::Frame::new()
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.set_min_width(260.0);
+            ui.horizontal(|ui| {
+                ui.strong(b.board_name());
+                if selected {
+                    ui.label(
+                        egui::RichText::new("● selected")
+                            .small()
+                            .color(visuals.selection.stroke.color),
+                    );
+                }
+                if b.in_use {
+                    ui.colored_label(visuals.warn_fg_color, "in use by another application");
+                }
+            });
+            ui.add_space(2.0);
+            egui::Grid::new(("board_card", index))
+                .num_columns(2)
+                .spacing([12.0, 2.0])
+                .show(ui, |ui| {
+                    let row = |ui: &mut egui::Ui, label: &str, value: &str| {
+                        ui.weak(label);
+                        ui.monospace(value);
+                        ui.end_row();
+                    };
+                    row(ui, "Manufacturer", b.manufacturer.as_deref().unwrap_or("–"));
+                    row(ui, "Product", &b.description);
+                    row(
+                        ui,
+                        "Serial number",
+                        if b.serial.is_empty() {
+                            "–"
+                        } else {
+                            &b.serial
+                        },
+                    );
+                    row(
+                        ui,
+                        "FPGA",
+                        b.board
+                            .map(|x| x.fpga)
+                            .unwrap_or("unknown (not in board table)"),
+                    );
+                });
+        });
+    ui.interact(
+        inner.response.rect,
+        ui.scope_id().with(("board_card_click", index)),
+        egui::Sense::click(),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn format_size(bytes: u64) -> String {
