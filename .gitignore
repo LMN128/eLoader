@@ -1,0 +1,94 @@
+# ============================================================
+# eLeMeNt Loader – .gitignore
+# ============================================================
+
+# ---------- Rust / Cargo ----------
+/target/
+**/target/
+**/*.rs.bk
+*.pdb
+# Cargo.lock se commituje (aplikace, ne knihovna)
+
+# ---------- Tauri / frontend ----------
+node_modules/
+dist/
+.vite/
+.svelte-kit/
+src-tauri/gen/schemas/
+src-tauri/WixTools/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ---------- Instalátory / build výstupy ----------
+*.msi
+*.exe
+*.dmg
+*.AppImage
+*.deb
+*.rpm
+/release/
+/out/
+
+# ---------- Vivado (bridge bitstream) ----------
+# Commitujeme jen zdroje (.v/.sv/.vhd, .xdc, .tcl, .xci, .xpr); generované věci ne
+*.cache/
+*.hw/
+*.runs/
+*.sim/
+*.ip_user_files/
+*.gen/
+.Xil/
+*.jou
+*.log
+*.str
+*.backup.*
+vivado*.zip
+*.dcp
+*.wdb
+*.webtalk
+webtalk*
+usage_statistics_webtalk.*
+# Výsledné bitstreamy se do repa dávají jen záměrně (bridge/bin) – jinde ignorovat
+*.bit
+!bridge/bin/*.bit
+# .bin bridge souborů povolit pouze v adresáři bridge/bin
+*.bin
+!bridge/bin/*.bin
+
+# ---------- Lokální konfigurace a tajné údaje ----------
+.env
+.env.*
+*.pfx
+*.p12
+*.cer
+*.key
+*.pem
+*.mobileprovision
+signing/
+
+# ---------- IDE / editory ----------
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/launch.json
+*.swp
+*.swo
+*~
+
+# ---------- OS ----------
+.DS_Store
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# ---------- OneDrive ----------
+*.tmp
+~$*
+.~lock.*
