@@ -32,7 +32,7 @@ pub static BOARDS: &[Board] = &[
         ftdi_description: "Alchitry Au",
         fpga: "xc7a35tftg256-1",
         idcode: 0x0362_D093,
-        bridge: "au",
+        bridge: "a35t_256",
     },
     Board {
         id: "au-plus",
@@ -40,7 +40,7 @@ pub static BOARDS: &[Board] = &[
         ftdi_description: "Alchitry Au+",
         fpga: "xc7a100tftg256-1",
         idcode: 0x1363_1093,
-        bridge: "au_plus",
+        bridge: "a100t_256",
     },
     Board {
         id: "au-v2-35t",
@@ -48,7 +48,7 @@ pub static BOARDS: &[Board] = &[
         ftdi_description: "Alchitry Au V2",
         fpga: "xc7a35tftg256-2",
         idcode: 0x0362_D093,
-        bridge: "a35t",
+        bridge: "a35t_256",
     },
     Board {
         id: "au-v2-50t",
@@ -56,7 +56,7 @@ pub static BOARDS: &[Board] = &[
         ftdi_description: "Alchitry Au V2 50T",
         fpga: "xc7a50tftg256-2",
         idcode: 0x0362_C093,
-        bridge: "a50t",
+        bridge: "a50t_256",
     },
     Board {
         id: "pt-v2-100t",
@@ -81,7 +81,7 @@ pub static BOARDS: &[Board] = &[
         fpga: "xc7s50fgga484-1",
         // TODO: verify on hardware.
         idcode: 0x0362_F093,
-        bridge: "mb03u",
+        bridge: "s50_484",
     },
     Board {
         id: "retrocorex",

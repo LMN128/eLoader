@@ -93,6 +93,9 @@ $RECYCLE.BIN/
 ~$*
 .~lock.*
 
+# ---------- Bridge build output (only bridge/bin/*.bin is tracked) ----------
+/bridge/build/
+
 # ---------- Local sync / release output ----------
 .sync/
 /release/

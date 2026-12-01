@@ -1,0 +1,69 @@
+# Flash bridge
+
+To program the configuration SPI flash, eLeMeNt Loader first loads a small *bridge* design into the FPGA
+over JTAG. The bridge connects the JTAG user scan chains to the flash. Afterwards the loader reboots the
+FPGA (JPROGRAM) so it configures itself from the new flash content.
+
+## Design
+
+Source: `bridge/rtl/eloader_bridge.v` (one file for all FPGAs).
+
+| Scan chain | IR | Function |
+|---|---|---|
+| USER1 (`BSCANE2` chain 1) | `0x02` | SPI pass-through: during Shift-DR the flash `CS#` is low, `TCK` drives the flash clock (`CCLK` via `STARTUPE2.USRCCLKO`), `TDI` → `MOSI`, `MISO` → `TDO`. **One DR scan = one SPI transaction.** |
+| USER2 (`BSCANE2` chain 2) | `0x03` | 32-bit ID register, captured in Capture-DR: `0x454C42vv` = `"ELB"` + protocol version `vv` (currently `01`). |
+
+- No user clock, no clocking wizard, no FIFO IP: the whole design runs from `TCK`.
+- No board-specific pins: the flash always sits on the dedicated configuration pins (`FCS_B`, `D00_MOSI`,
+  `D01_DIN`, `D02`, `D03`, `CCLK`). `build.tcl` looks them up from the package (`PIN_FUNC`), so a bridge
+  depends only on the FPGA part and package.
+- `D02` / `D03` (`WP#` / `HOLD#`) are driven high; the flash is used in single-bit SPI mode.
+- All flash knowledge (commands, unlocking, sizes) lives in the application, so new flash types need no new
+  bitstream.
+
+This replaces the FIFO-based protocol of Alchitry's `au-bridge` (and the 8BC `mb-bridge`), whose
+streaming write is faster but tied to one flash type and to a board clock.
+
+## Variants
+
+| Variant | Part | Boards |
+|---|---|---|
+| `a35t_256` | xc7a35tftg256-1 | Alchitry Au, Au V2 35T |
+| `a50t_256` | xc7a50tftg256-1 | Alchitry Au V2 50T |
+| `a100t_256` | xc7a100tftg256-1 | Alchitry Au+ |
+| `a100t_484` | xc7a100tfgg484-1 | Alchitry Pt V2 100T, 8BC RetroCoreX |
+| `a200t_484` | xc7a200tfbg484-1 | Alchitry Pt V2 200T |
+| `s50_484` | xc7s50fgga484-1 | 8BC MB03+ Ultimate |
+
+Speed grade -1 bitstreams also run on -2 parts. Bank 14 is assumed to be 3.3 V (`LVCMOS33`) on all boards.
+
+## Building (Vivado 2026.1)
+
+Windows: run `bridge\build_all.bat` from a shell where `vivado` is on the PATH (e.g. after
+`settings64.bat`). Or directly:
+
+```
+vivado -mode batch -source bridge/build.tcl -tclargs all            # all variants
+vivado -mode batch -source bridge/build.tcl -tclargs s50_484        # one variant
+vivado -mode batch -source bridge/build.tcl -tclargs all project    # + .xpr projects for the GUI
+```
+
+Results: `bridge/bin/<variant>.bin` (commit these) and `bridge/build/<variant>/` with reports, the generated
+XDC, the `.bit` and the optional project (not tracked).
+
+## Loader procedure (phase D)
+
+1. Check the IDCODE, load `bridge/bin/<variant>.bin` into RAM (JTAG CFG_IN), wait for DONE.
+2. Read USER2 and check `"ELB"` + protocol version.
+3. Warm-up: one dummy USER1 transaction (`0xFF`), because `STARTUPE2` swallows the first 3 clock edges.
+4. Read the JEDEC ID (`0x9F`). The `MISO → TDO` path delays read data by one bit relative to the shifted
+   bits; the loader shifts one extra bit and calibrates the offset (0–2 bits) on the JEDEC ID
+   (valid manufacturer byte, not `00` / `FF`).
+5. Flash type from the JEDEC ID → size, sector size, quirks (e.g. SST26: global block-protection unlock
+   `ULBPR 0x98` after `WREN`).
+6. Erase the required 4 KB sectors (`0x20`, or `0xC7` for a full erase), page program 256 bytes (`0x02`),
+   poll the status register (`0x05`, WIP bit) – each as a separate USER1 transaction.
+7. Verify: read back (`0x03`) and compare.
+8. JPROGRAM → the FPGA boots from the flash.
+
+Bytes are sent MSB first on SPI, while JTAG shifts LSB first: the loader bit-reverses every byte.
