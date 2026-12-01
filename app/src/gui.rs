@@ -15,7 +15,7 @@ use eloader_core::bitfile::{BitHeader, Bitstream, normalize_part};
 use eloader_core::{DetectedBoard, detect_boards, open_jtag, ops, probe_idcode, xilinx};
 
 use crate::VERSION;
-use crate::settings::{SLOT_COUNT, Settings, Slot};
+use crate::settings::{SLOT_COUNT, Settings, Slot, WindowGeometry};
 
 const DETECT_INTERVAL: Duration = Duration::from_millis(1500);
 const SLOT_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
@@ -24,12 +24,22 @@ const RAM_FREQ_HZ: u32 = 30_000_000;
 
 /// Start the GUI (blocks until the window is closed).
 pub fn run() -> anyhow::Result<()> {
+    let settings = Settings::load();
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title(format!("eLeMeNt Loader {VERSION}"))
+        .with_inner_size([820.0, 680.0])
+        .with_min_inner_size([620.0, 480.0])
+        .with_maximized(settings.window_maximized)
+        .with_drag_and_drop(true);
+    if let Some(w) = settings.window {
+        viewport = viewport.with_inner_size([w.width.max(620.0), w.height.max(480.0)]);
+        // Ignore positions far off screen (e.g. a monitor that is no longer connected).
+        if w.x > -200.0 && w.y > -200.0 && w.x < 10_000.0 && w.y < 10_000.0 {
+            viewport = viewport.with_position([w.x, w.y]);
+        }
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(format!("eLeMeNt Loader {VERSION}"))
-            .with_inner_size([820.0, 680.0])
-            .with_min_inner_size([620.0, 480.0])
-            .with_drag_and_drop(true),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(
@@ -75,6 +85,8 @@ struct LoaderApp {
     applied_style: Option<(bool, f32)>,
     known_boards: Vec<String>,
     last_detect_error: Option<String>,
+    /// Window geometry changed and not yet saved (debounced).
+    geometry_dirty_since: Option<Instant>,
 }
 
 impl LoaderApp {
@@ -99,6 +111,7 @@ impl LoaderApp {
             applied_style: None,
             known_boards: Vec::new(),
             last_detect_error: None,
+            geometry_dirty_since: None,
         };
         app.start_detection(cc.egui_ctx.clone());
         app
@@ -245,6 +258,36 @@ impl LoaderApp {
                 self.log.push(format!("Board detection: {e}"));
             }
             self.last_detect_error = error;
+        }
+    }
+
+    /// Track window size / position and save it one second after the last change.
+    fn track_window_geometry(&mut self, ctx: &egui::Context) {
+        let (inner, outer, maximized) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.inner_rect, v.outer_rect, v.maximized.unwrap_or(false))
+        });
+        let zoom = ctx.zoom_factor();
+        let geometry = match (inner, outer) {
+            (Some(inner), Some(outer)) if !maximized => Some(WindowGeometry {
+                x: outer.min.x * zoom,
+                y: outer.min.y * zoom,
+                width: inner.width() * zoom,
+                height: inner.height() * zoom,
+            }),
+            _ => self.settings.window,
+        };
+        if geometry != self.settings.window || maximized != self.settings.window_maximized {
+            self.settings.window = geometry;
+            self.settings.window_maximized = maximized;
+            self.geometry_dirty_since = Some(Instant::now());
+        }
+        if self
+            .geometry_dirty_since
+            .is_some_and(|t| t.elapsed() > Duration::from_secs(1))
+        {
+            self.geometry_dirty_since = None;
+            self.save_settings();
         }
     }
 
@@ -601,6 +644,7 @@ impl eframe::App for LoaderApp {
         self.apply_style(ctx);
         self.poll_messages();
         self.log_board_changes();
+        self.track_window_geometry(ctx);
         self.refresh_slot_info(false);
         self.handle_dropped_files(ctx);
         if self.busy.load(Ordering::Relaxed) {
@@ -627,6 +671,13 @@ impl eframe::App for LoaderApp {
         });
         let ctx = ui.ctx().clone();
         self.ui_windows(&ctx);
+    }
+}
+
+impl Drop for LoaderApp {
+    fn drop(&mut self) {
+        // Final save (window geometry may still be pending).
+        let _ = self.settings.save();
     }
 }
 

@@ -18,6 +18,15 @@ pub struct Slot {
     pub path: String,
 }
 
+/// Window position and size in native points.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WindowGeometry {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -29,6 +38,9 @@ pub struct Settings {
     pub verify_after_programming: bool,
     /// Key (serial|description) of the last selected board.
     pub last_board_serial: String,
+    /// Last window geometry (when not maximized).
+    pub window: Option<WindowGeometry>,
+    pub window_maximized: bool,
 }
 
 impl Default for Settings {
@@ -40,6 +52,8 @@ impl Default for Settings {
             ui_scale: 1.0,
             verify_after_programming: true,
             last_board_serial: String::new(),
+            window: None,
+            window_maximized: false,
         }
     }
 }
