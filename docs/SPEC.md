@@ -20,7 +20,7 @@ Alchitry Loader / Alchitry Labs V2 but is an independent rewrite in Rust.
 | Alchitry Au V2 50T | xc7a50t-2 ftg256 | 0362C093 | `Alchitry Au V2 50T` | verify | `a50t_256` |
 | Alchitry Pt V2 100T | xc7a100t-2 fgg484 | 13631093 | `Alchitry Pt V2` | verify | `a100t_484` (shared with RetroCoreX) |
 | Alchitry Pt V2 200T | xc7a200t-2 fbg484 | 13636093 | `Alchitry Pt V2 200T` | verify | `a200t_484` |
-| MB03+ Ultimate | xc7s50-1 fgga484 | 0362F093 *(verify on HW)* | `MB03+ Ultimate` | SST26 | `s50_484` |
+| MB03+ Ultimate | xc7s50-1 fgga484 | 0362F093 | `MB03+ Ultimate` | SST26 | `s50_484` |
 | RetroCoreX | xc7a100t-1 fgg484 | 13631093 | `RCX` (manufacturer `LMN128`) | same as Pt V2 | `a100t_484` (shared with Pt V2) |
 
 - The IDCODE is compared using the mask `0FFFFFFF` (the upper 4 bits are the silicon revision).
@@ -240,7 +240,6 @@ Own bridge (Vivado 2026.1), a new design replacing `au-bridge` / `mb-bridge`. Fu
 ## 10. Open questions
 
 - Exact FTDI descriptions and flash types of the Alchitry boards (read with `eloader list` / `info`).
-- MB03+ Ultimate IDCODE on real hardware.
 - Reference: *openFPGALoader* (spiOverJtag bridges for many FPGAs) – check licence and usefulness.
 
 ---

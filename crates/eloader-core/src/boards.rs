@@ -79,7 +79,7 @@ pub static BOARDS: &[Board] = &[
         name: "MB03+ Ultimate",
         ftdi_description: "MB03+ Ultimate",
         fpga: "xc7s50fgga484-1",
-        // TODO: verify on hardware.
+        // Verified on hardware (MB03+ Ultimate LMN128-050).
         idcode: 0x0362_F093,
         bridge: "s50_484",
     },
