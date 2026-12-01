@@ -1,0 +1,644 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (c) 2026 8BC
+//
+//! Graphical user interface (egui / eframe), SPEC 4.2 and 4.3.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+use eframe::egui;
+use eloader_core::bitfile::{BitHeader, Bitstream, normalize_part};
+use eloader_core::{DetectedBoard, detect_boards, open_jtag, ops, xilinx};
+
+use crate::VERSION;
+use crate::settings::{SLOT_COUNT, Settings, Slot};
+
+const DETECT_INTERVAL: Duration = Duration::from_millis(1500);
+const SLOT_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
+/// Verified on Pt V2 100T: 2.9 MB in 0.9 s.
+const RAM_FREQ_HZ: u32 = 30_000_000;
+
+/// Start the GUI (blocks until the window is closed).
+pub fn run() -> anyhow::Result<()> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(format!("eLeMeNt Loader {VERSION}"))
+            .with_inner_size([820.0, 680.0])
+            .with_min_inner_size([620.0, 480.0])
+            .with_drag_and_drop(true),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "eLeMeNt Loader",
+        options,
+        Box::new(|cc| Ok(Box::new(LoaderApp::new(cc)))),
+    )
+    .map_err(|e| anyhow::anyhow!("GUI error: {e}"))
+}
+
+/// Messages from background threads to the UI.
+enum Msg {
+    Log(String),
+    Progress(f32, String),
+    Finished(Result<String, String>),
+}
+
+/// Cached information about a slot file.
+#[derive(Default, Clone)]
+struct SlotInfo {
+    path: String,
+    modified: Option<SystemTime>,
+    size: u64,
+    header: Option<BitHeader>,
+    error: Option<String>,
+}
+
+struct LoaderApp {
+    settings: Settings,
+    boards: Arc<Mutex<Vec<DetectedBoard>>>,
+    detect_error: Arc<Mutex<Option<String>>>,
+    selected_serial: String,
+    slot_info: Vec<SlotInfo>,
+    last_slot_refresh: Instant,
+    slot_rects: Vec<egui::Rect>,
+    log: Vec<String>,
+    progress: Option<(f32, String)>,
+    busy: Arc<AtomicBool>,
+    tx: Sender<Msg>,
+    rx: Receiver<Msg>,
+    show_settings: bool,
+    show_about: bool,
+    applied_style: Option<(bool, f32)>,
+}
+
+impl LoaderApp {
+    fn new(cc: &eframe::CreationContext<'_>) -> LoaderApp {
+        let settings = Settings::load();
+        let (tx, rx) = channel();
+        let app = LoaderApp {
+            selected_serial: settings.last_board_serial.clone(),
+            settings,
+            boards: Arc::new(Mutex::new(Vec::new())),
+            detect_error: Arc::new(Mutex::new(None)),
+            slot_info: vec![SlotInfo::default(); SLOT_COUNT],
+            last_slot_refresh: Instant::now() - SLOT_REFRESH_INTERVAL,
+            slot_rects: vec![egui::Rect::NOTHING; SLOT_COUNT],
+            log: vec![format!("eLeMeNt Loader {VERSION}")],
+            progress: None,
+            busy: Arc::new(AtomicBool::new(false)),
+            tx,
+            rx,
+            show_settings: false,
+            show_about: false,
+            applied_style: None,
+        };
+        app.start_detection(cc.egui_ctx.clone());
+        app
+    }
+
+    /// Background thread that polls for boards (paused while an operation runs).
+    fn start_detection(&self, ctx: egui::Context) {
+        let boards = self.boards.clone();
+        let error = self.detect_error.clone();
+        let busy = self.busy.clone();
+        std::thread::spawn(move || {
+            let mut manufacturers: HashMap<String, Option<String>> = HashMap::new();
+            let mut last_keys: Vec<String> = Vec::new();
+            loop {
+                if !busy.load(Ordering::Relaxed) {
+                    match detect_boards(false) {
+                        Ok(mut found) => {
+                            // Read the EEPROM (manufacturer) only for newly connected boards.
+                            let keys: Vec<String> = found
+                                .iter()
+                                .map(|b| format!("{}|{}", b.serial, b.description))
+                                .collect();
+                            if keys.iter().any(|k| !manufacturers.contains_key(k))
+                                && let Ok(full) = detect_boards(true)
+                            {
+                                for b in &full {
+                                    manufacturers.insert(
+                                        format!("{}|{}", b.serial, b.description),
+                                        b.manufacturer.clone(),
+                                    );
+                                }
+                            }
+                            for (b, k) in found.iter_mut().zip(&keys) {
+                                b.manufacturer = manufacturers.get(k).cloned().flatten();
+                            }
+                            *error.lock().unwrap() = None;
+                            if keys != last_keys {
+                                last_keys = keys;
+                                ctx.request_repaint();
+                            }
+                            *boards.lock().unwrap() = found;
+                        }
+                        Err(e) => {
+                            let msg = e.to_string();
+                            let mut current = error.lock().unwrap();
+                            if current.as_deref() != Some(msg.as_str()) {
+                                *current = Some(msg);
+                                ctx.request_repaint();
+                            }
+                            boards.lock().unwrap().clear();
+                        }
+                    }
+                }
+                std::thread::sleep(DETECT_INTERVAL);
+            }
+        });
+    }
+
+    fn selected_board(&self) -> Option<DetectedBoard> {
+        let boards = self.boards.lock().unwrap();
+        boards
+            .iter()
+            .find(|b| b.serial == self.selected_serial)
+            .or_else(|| boards.first())
+            .cloned()
+    }
+
+    fn refresh_slot_info(&mut self, force: bool) {
+        if !force && self.last_slot_refresh.elapsed() < SLOT_REFRESH_INTERVAL {
+            return;
+        }
+        self.last_slot_refresh = Instant::now();
+        for (slot, info) in self.settings.slots.iter().zip(self.slot_info.iter_mut()) {
+            if slot.path.is_empty() {
+                *info = SlotInfo::default();
+                continue;
+            }
+            let meta = std::fs::metadata(&slot.path);
+            let modified = meta.as_ref().ok().and_then(|m| m.modified().ok());
+            if info.path == slot.path && info.modified == modified && modified.is_some() {
+                continue;
+            }
+            *info = SlotInfo {
+                path: slot.path.clone(),
+                modified,
+                ..Default::default()
+            };
+            match meta {
+                Err(e) => info.error = Some(format!("file not accessible: {e}")),
+                Ok(m) => {
+                    info.size = m.len();
+                    match Bitstream::load(Path::new(&slot.path)) {
+                        Ok(b) => info.header = b.header,
+                        Err(e) => info.error = Some(e.to_string()),
+                    }
+                }
+            }
+        }
+    }
+
+    fn save_settings(&mut self) {
+        self.settings.last_board_serial = self.selected_serial.clone();
+        if let Err(e) = self.settings.save() {
+            self.log.push(format!("Cannot save settings: {e}"));
+        }
+    }
+
+    fn apply_style(&mut self, ctx: &egui::Context) {
+        let wanted = (self.settings.dark_theme, self.settings.ui_scale);
+        if self.applied_style != Some(wanted) {
+            ctx.set_visuals(if wanted.0 {
+                egui::Visuals::dark()
+            } else {
+                egui::Visuals::light()
+            });
+            ctx.set_zoom_factor(wanted.1);
+            self.applied_style = Some(wanted);
+        }
+    }
+
+    fn poll_messages(&mut self) {
+        while let Ok(msg) = self.rx.try_recv() {
+            match msg {
+                Msg::Log(line) => self.log.push(line),
+                Msg::Progress(f, label) => self.progress = Some((f, label)),
+                Msg::Finished(result) => {
+                    self.progress = None;
+                    self.busy.store(false, Ordering::Relaxed);
+                    match result {
+                        Ok(text) => self.log.push(text),
+                        Err(e) => self.log.push(format!("Error: {e}")),
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_dropped_files(&mut self, ctx: &egui::Context) {
+        let (dropped, pos) = ctx.input(|i| (i.raw.dropped_files.clone(), i.pointer.hover_pos()));
+        let Some(file) = dropped.first().map(|f| f.path().to_path_buf()) else {
+            return;
+        };
+        // Drop onto a slot row, otherwise into the selected slot.
+        let index = pos
+            .and_then(|p| self.slot_rects.iter().position(|r| r.contains(p)))
+            .unwrap_or(self.settings.selected_slot);
+        self.set_slot_file(index, file);
+    }
+
+    fn set_slot_file(&mut self, index: usize, path: PathBuf) {
+        self.settings.slots[index].path = path.display().to_string();
+        self.settings.selected_slot = index;
+        self.log
+            .push(format!("Slot {}: {}", index + 1, path.display()));
+        self.save_settings();
+        self.refresh_slot_info(true);
+    }
+
+    // ------------------------------------------------------------------ operations
+
+    fn start_program_ram(&mut self) {
+        let Some(board) = self.selected_board() else {
+            self.log.push("No board selected.".into());
+            return;
+        };
+        let slot = self.settings.slots[self.settings.selected_slot].clone();
+        if slot.path.is_empty() {
+            self.log.push("The selected slot is empty.".into());
+            return;
+        }
+        self.busy.store(true, Ordering::Relaxed);
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let result = program_ram_job(&board, &slot, &tx).map_err(|e| format!("{e:#}"));
+            let _ = tx.send(Msg::Finished(result));
+        });
+    }
+
+    // ------------------------------------------------------------------ UI parts
+
+    fn ui_top_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.heading("eLeMeNt Loader");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("About").clicked() {
+                    self.show_about = true;
+                }
+                if ui.button("Settings").clicked() {
+                    self.show_settings = true;
+                }
+            });
+        });
+    }
+
+    fn ui_boards(&mut self, ui: &mut egui::Ui) {
+        ui.strong("Boards");
+        let boards = self.boards.lock().unwrap().clone();
+        if let Some(e) = self.detect_error.lock().unwrap().clone() {
+            ui.colored_label(ui.visuals().error_fg_color, e);
+            return;
+        }
+        if boards.is_empty() {
+            ui.label("No board connected.");
+            return;
+        }
+        if !boards.iter().any(|b| b.serial == self.selected_serial) {
+            self.selected_serial = boards[0].serial.clone();
+        }
+        ui.horizontal_wrapped(|ui| {
+            for b in &boards {
+                let selected = b.serial == self.selected_serial;
+                let mut text = format!(
+                    "{}\n    {}\n        {}\n{}",
+                    b.manufacturer.as_deref().unwrap_or("–"),
+                    b.description,
+                    if b.serial.is_empty() {
+                        "(no serial number)"
+                    } else {
+                        &b.serial
+                    },
+                    b.board_name()
+                );
+                if b.in_use {
+                    text.push_str("  [in use]");
+                }
+                let response = ui.add(egui::Button::selectable(
+                    selected,
+                    egui::RichText::new(text).monospace(),
+                ));
+                if response.clicked() && !selected {
+                    self.selected_serial = b.serial.clone();
+                    self.save_settings();
+                }
+            }
+        });
+    }
+
+    fn ui_slots(&mut self, ui: &mut egui::Ui) {
+        ui.strong("File slots");
+        let board = self.selected_board();
+        let mut browse: Option<usize> = None;
+        let mut changed = false;
+        egui::Grid::new("slots")
+            .num_columns(5)
+            .spacing([8.0, 6.0])
+            .striped(true)
+            .show(ui, |ui| {
+                for i in 0..SLOT_COUNT {
+                    let top_left = ui.cursor().min;
+                    let selected = &mut self.settings.selected_slot;
+                    if ui.radio_value(selected, i, format!("{}", i + 1)).changed() {
+                        changed = true;
+                    }
+                    let slot: &mut Slot = &mut self.settings.slots[i];
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut slot.name)
+                                .hint_text("name")
+                                .desired_width(130.0),
+                        )
+                        .lost_focus()
+                    {
+                        changed = true;
+                    }
+                    // File + details.
+                    ui.vertical(|ui| {
+                        if slot.path.is_empty() {
+                            ui.weak("(empty – browse or drop a .bit / .bin file)");
+                        } else {
+                            let file_name = Path::new(&slot.path)
+                                .file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_else(|| slot.path.clone());
+                            ui.label(file_name).on_hover_text(&slot.path);
+                            let info = &self.slot_info[i];
+                            if let Some(e) = &info.error {
+                                ui.colored_label(ui.visuals().error_fg_color, e);
+                            } else {
+                                let mut details = format_size(info.size);
+                                if let Some(m) = info.modified {
+                                    details.push_str(&format!(" · {}", format_time(m)));
+                                }
+                                if let Some(h) = &info.header {
+                                    details.push_str(&format!(
+                                        " · {} · {}",
+                                        h.part,
+                                        h.design.split(';').next().unwrap_or("")
+                                    ));
+                                }
+                                ui.weak(details);
+                                if let (Some(h), Some(b)) =
+                                    (&info.header, board.as_ref().and_then(|b| b.board))
+                                    && normalize_part(&h.part) != normalize_part(b.fpga)
+                                {
+                                    ui.colored_label(
+                                        ui.visuals().warn_fg_color,
+                                        format!(
+                                            "Part {} does not match {} ({})",
+                                            h.part, b.name, b.fpga
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                    });
+                    if ui.button("Browse…").clicked() {
+                        browse = Some(i);
+                    }
+                    if ui
+                        .add_enabled(!slot.path.is_empty(), egui::Button::new("Clear"))
+                        .clicked()
+                    {
+                        *slot = Slot::default();
+                        changed = true;
+                    }
+                    let bottom_right = ui.cursor().max;
+                    self.slot_rects[i] = egui::Rect::from_min_max(
+                        top_left,
+                        egui::pos2(
+                            bottom_right.x.max(top_left.x + 600.0),
+                            ui.cursor().min.y + 24.0,
+                        ),
+                    );
+                    ui.end_row();
+                }
+            });
+        if let Some(i) = browse {
+            let mut dialog = rfd::FileDialog::new().add_filter("Bitstream", &["bit", "bin"]);
+            if let Some(dir) = Path::new(&self.settings.slots[i].path).parent() {
+                dialog = dialog.set_directory(dir);
+            }
+            if let Some(path) = dialog.pick_file() {
+                self.set_slot_file(i, path);
+            }
+        }
+        if changed {
+            self.save_settings();
+            self.refresh_slot_info(true);
+        }
+    }
+
+    fn ui_actions(&mut self, ui: &mut egui::Ui) {
+        let busy = self.busy.load(Ordering::Relaxed);
+        let has_board = self.selected_board().is_some();
+        let has_file = !self.settings.slots[self.settings.selected_slot]
+            .path
+            .is_empty();
+        ui.horizontal(|ui| {
+            let size = egui::vec2(130.0, 30.0);
+            if ui
+                .add_enabled(
+                    !busy && has_board && has_file,
+                    egui::Button::new("Program RAM").min_size(size),
+                )
+                .on_hover_text("Load the selected slot into the FPGA (volatile)")
+                .clicked()
+            {
+                self.start_program_ram();
+            }
+            let soon = "Coming with the flash bridge (phase D)";
+            ui.add_enabled(false, egui::Button::new("Program Flash").min_size(size))
+                .on_disabled_hover_text(soon);
+            ui.add_enabled(false, egui::Button::new("Verify").min_size(size))
+                .on_disabled_hover_text(soon);
+            ui.add_enabled(false, egui::Button::new("Erase").min_size(size))
+                .on_disabled_hover_text(soon);
+            if ui
+                .checkbox(
+                    &mut self.settings.verify_after_programming,
+                    "Verify after programming",
+                )
+                .changed()
+            {
+                self.save_settings();
+            }
+        });
+        if let Some((f, label)) = &self.progress {
+            ui.add(
+                egui::ProgressBar::new(*f)
+                    .text(format!("{label} {:.0} %", f * 100.0))
+                    .animate(true),
+            );
+        } else if busy {
+            ui.add(egui::ProgressBar::new(0.0).text("Working…").animate(true));
+        }
+    }
+
+    fn ui_log(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.strong("Log");
+            if ui.small_button("Clear").clicked() {
+                self.log.clear();
+            }
+            if ui.small_button("Copy").clicked() {
+                ui.ctx().copy_text(self.log.join("\n"));
+            }
+        });
+        egui::ScrollArea::vertical()
+            .stick_to_bottom(true)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for line in &self.log {
+                    ui.monospace(line);
+                }
+            });
+    }
+
+    fn ui_windows(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_settings;
+        let mut changed = false;
+        egui::Window::new("Settings")
+            .open(&mut open)
+            .resizable(false)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                changed |= ui
+                    .checkbox(&mut self.settings.dark_theme, "Dark theme")
+                    .changed();
+                changed |= ui
+                    .add(
+                        egui::Slider::new(&mut self.settings.ui_scale, 0.75..=2.0)
+                            .text("UI scale")
+                            .step_by(0.05),
+                    )
+                    .changed();
+                if let Some(p) = Settings::path() {
+                    ui.weak(format!("Settings file: {}", p.display()));
+                }
+            });
+        self.show_settings = open;
+        if changed {
+            self.save_settings();
+        }
+
+        let mut open = self.show_about;
+        egui::Window::new("About")
+            .open(&mut open)
+            .resizable(false)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                ui.heading(format!("eLeMeNt Loader {VERSION}"));
+                ui.label("Loader for Alchitry and 8BC FPGA boards.");
+                ui.label("© 2026 8BC – GPL-3.0-only, with an additional permission for FTDI D2XX.");
+                ui.label(
+                    "Based on ideas and data from Alchitry Loader / Alchitry Labs (© Alchitry).",
+                );
+                ui.hyperlink("https://github.com/LMN128/eLoader");
+            });
+        self.show_about = open;
+    }
+}
+
+impl eframe::App for LoaderApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.apply_style(ctx);
+        self.poll_messages();
+        self.refresh_slot_info(false);
+        self.handle_dropped_files(ctx);
+        if self.busy.load(Ordering::Relaxed) {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        egui::Panel::top("top").show(ui, |ui| self.ui_top_bar(ui));
+        egui::Panel::bottom("log")
+            .resizable(true)
+            .default_size(180.0)
+            .show(ui, |ui| self.ui_log(ui));
+        egui::CentralPanel::default().show(ui, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                self.ui_boards(ui);
+                ui.separator();
+                self.ui_slots(ui);
+                ui.separator();
+                self.ui_actions(ui);
+            });
+        });
+        let ctx = ui.ctx().clone();
+        self.ui_windows(&ctx);
+    }
+}
+
+/// Background job: program the FPGA RAM from a slot.
+fn program_ram_job(board: &DetectedBoard, slot: &Slot, tx: &Sender<Msg>) -> anyhow::Result<String> {
+    let log = |s: String| {
+        let _ = tx.send(Msg::Log(s));
+    };
+    let bitstream = Bitstream::load(Path::new(&slot.path))?;
+    log(format!("Program RAM: {}", slot.path));
+    if let Some(h) = &bitstream.header {
+        log(format!(
+            "  design {} · part {} · built {} {}",
+            h.design, h.part, h.date, h.time
+        ));
+    }
+    log(format!(
+        "  board {} ({} / {})",
+        board.board_name(),
+        board.description,
+        board.serial
+    ));
+
+    let mut jtag = open_jtag(board, RAM_FREQ_HZ)?;
+    let identity = ops::check_idcode(&mut jtag, board)?;
+    log(format!(
+        "  IDCODE {:08X} ({})",
+        identity.idcode, identity.part
+    ));
+    ops::check_bitstream_part(&bitstream, board, identity)?;
+
+    let total = bitstream.data.len().max(1);
+    let start = Instant::now();
+    let mut last = Instant::now();
+    xilinx::program_ram(&mut jtag, &bitstream.data, |n| {
+        if last.elapsed() > Duration::from_millis(50) || n == total {
+            last = Instant::now();
+            let _ = tx.send(Msg::Progress(n as f32 / total as f32, "RAM".into()));
+        }
+    })?;
+    Ok(format!(
+        "FPGA configured (DONE) in {:.1} s at {:.1} MHz JTAG.",
+        start.elapsed().as_secs_f64(),
+        jtag.frequency() as f64 / 1e6
+    ))
+}
+
+fn format_size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{:.1} kB", bytes as f64 / 1024.0)
+    }
+}
+
+/// Local-time-free "age" display, e.g. "modified 5 min ago".
+fn format_time(t: SystemTime) -> String {
+    match SystemTime::now().duration_since(t) {
+        Ok(d) if d.as_secs() < 60 => "modified just now".into(),
+        Ok(d) if d.as_secs() < 3600 => format!("modified {} min ago", d.as_secs() / 60),
+        Ok(d) if d.as_secs() < 86400 => format!("modified {} h ago", d.as_secs() / 3600),
+        Ok(d) => format!("modified {} days ago", d.as_secs() / 86400),
+        Err(_) => "modified in the future".into(),
+    }
+}

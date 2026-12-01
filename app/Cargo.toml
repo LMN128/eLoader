@@ -16,5 +16,7 @@ clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 indicatif = "0.18"
+eframe = "0.37"
+rfd = "0.18"
 eloader-ftdi = { path = "../crates/eloader-ftdi" }
 eloader-core = { path = "../crates/eloader-core" }

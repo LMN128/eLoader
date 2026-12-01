@@ -14,6 +14,9 @@ use eloader_core::bitfile::Bitstream;
 use eloader_core::{DetectedBoard, Error, detect_boards, open_jtag, ops, select, xilinx};
 use eloader_ftdi::d2xx::D2xx;
 
+mod gui;
+mod settings;
+
 const VERSION: &str = env!("ELOADER_VERSION");
 
 /// eLeMeNt Loader - load bitstreams into Alchitry and 8BC FPGA boards.
@@ -49,7 +52,7 @@ enum Command {
         #[arg(short, long, default_value = "0")]
         device: String,
         /// JTAG clock in Hz.
-        #[arg(long, default_value_t = 10_000_000)]
+        #[arg(long, default_value_t = 30_000_000)]
         freq: u32,
         /// Ignore a part mismatch in the .bit header (the IDCODE is always checked).
         #[arg(long)]
@@ -68,12 +71,8 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
         None => {
-            // The GUI is not implemented yet (phase C).
-            use clap::CommandFactory;
-            let _ = Cli::command().print_help();
-            println!();
-            pause_if_started_from_explorer();
-            return ExitCode::SUCCESS;
+            hide_console_if_owned();
+            gui::run()
         }
         Some(Command::List { json }) => cmd_list(json),
         Some(Command::Info { device, freq }) => cmd_info(&device, freq),
@@ -243,14 +242,20 @@ fn cmd_ram(file: &std::path::Path, device: &str, freq: u32, force: bool) -> Resu
     Ok(())
 }
 
-/// Keep the console window open when the exe was double-clicked in Explorer.
-fn pause_if_started_from_explorer() {
+/// When started by double-click, Windows creates a console just for us: hide it for the GUI.
+/// When started from cmd / PowerShell the console is shared and stays.
+fn hide_console_if_owned() {
     #[cfg(windows)]
     {
-        if std::env::args().len() <= 1 {
-            println!("Press Enter to exit...");
-            let mut s = String::new();
-            let _ = std::io::stdin().read_line(&mut s);
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetConsoleProcessList(list: *mut u32, count: u32) -> u32;
+            fn FreeConsole() -> i32;
+        }
+        let mut pids = [0u32; 4];
+        let count = unsafe { GetConsoleProcessList(pids.as_mut_ptr(), pids.len() as u32) };
+        if count == 1 {
+            unsafe { FreeConsole() };
         }
     }
 }
