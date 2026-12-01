@@ -28,6 +28,8 @@ pub struct DetectedBoard {
     pub in_use: bool,
     /// Matching board from the board table.
     pub board: Option<&'static Board>,
+    /// IDCODE read over JTAG (filled in by callers that probe the board, e.g. the GUI).
+    pub jtag_idcode: Option<std::result::Result<u32, String>>,
     #[serde(skip)]
     pub jtag_channel: ChannelInfo,
     #[serde(skip)]
@@ -100,6 +102,7 @@ pub fn detect_boards(read_eeprom: bool) -> Result<Vec<DetectedBoard>> {
             serial: a.base_serial().to_string(),
             description,
             in_use: a.in_use,
+            jtag_idcode: None,
             jtag_channel: a,
             uart_channel: b,
         });
@@ -124,6 +127,13 @@ pub fn select<'a>(boards: &'a [DetectedBoard], device: &str) -> Result<&'a Detec
         .iter()
         .find(|b| b.serial.eq_ignore_ascii_case(device))
         .ok_or_else(|| Error::BoardNotFound(device.to_string()))
+}
+
+/// Read the FPGA IDCODE of a board (opens and closes the JTAG channel, 1 MHz).
+/// Reading the IDCODE only resets the TAP; a running design is not affected.
+pub fn probe_idcode(board: &DetectedBoard) -> Result<u32> {
+    let mut jtag = open_jtag(board, 1_000_000)?;
+    Ok(jtag.read_idcode()?)
 }
 
 /// Open the JTAG channel of a board in MPSSE mode.

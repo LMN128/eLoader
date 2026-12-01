@@ -10,7 +10,7 @@ pub mod ops;
 pub mod xilinx;
 
 pub use boards::{BOARDS, Board};
-pub use detect::{DetectedBoard, detect_boards, open_jtag, select};
+pub use detect::{DetectedBoard, detect_boards, open_jtag, probe_idcode, select};
 
 /// Errors reported by the core.
 #[derive(Debug, thiserror::Error)]

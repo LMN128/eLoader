@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui;
 use eloader_core::bitfile::{BitHeader, Bitstream, normalize_part};
-use eloader_core::{DetectedBoard, detect_boards, open_jtag, ops, xilinx};
+use eloader_core::{DetectedBoard, detect_boards, open_jtag, ops, probe_idcode, xilinx};
 
 use crate::VERSION;
 use crate::settings::{SLOT_COUNT, Settings, Slot};
@@ -111,6 +111,7 @@ impl LoaderApp {
         let busy = self.busy.clone();
         std::thread::spawn(move || {
             let mut manufacturers: HashMap<String, Option<String>> = HashMap::new();
+            let mut idcodes: HashMap<String, Result<u32, String>> = HashMap::new();
             let mut last_keys: Vec<String> = Vec::new();
             loop {
                 if !busy.load(Ordering::Relaxed) {
@@ -131,8 +132,21 @@ impl LoaderApp {
                                     );
                                 }
                             }
+                            // Forget boards that were unplugged, so they are probed again on reconnect.
+                            manufacturers.retain(|k, _| keys.contains(k));
+                            idcodes.retain(|k, _| keys.contains(k));
                             for (b, k) in found.iter_mut().zip(&keys) {
                                 b.manufacturer = manufacturers.get(k).cloned().flatten();
+                                // Read the real FPGA IDCODE once per connection.
+                                if !idcodes.contains_key(k)
+                                    && !b.in_use
+                                    && !busy.load(Ordering::Relaxed)
+                                {
+                                    let result = probe_idcode(b).map_err(|e| e.to_string());
+                                    idcodes.insert(k.clone(), result);
+                                    ctx.request_repaint();
+                                }
+                                b.jtag_idcode = idcodes.get(k).cloned();
                             }
                             *error.lock().unwrap() = None;
                             if keys != last_keys {
@@ -721,11 +735,54 @@ fn board_card(
                     );
                     row(
                         ui,
-                        "FPGA",
+                        "FPGA (expected)",
                         b.board
                             .map(|x| x.fpga)
                             .unwrap_or("unknown (not in board table)"),
                     );
+                    ui.weak("FPGA (detected)");
+                    match &b.jtag_idcode {
+                        None => {
+                            ui.weak(if b.in_use {
+                                "not read (in use)"
+                            } else {
+                                "reading…"
+                            });
+                        }
+                        Some(Err(e)) => {
+                            ui.colored_label(visuals.error_fg_color, format!("JTAG error: {e}"));
+                        }
+                        Some(Ok(id)) => {
+                            let text = format!("{} · IDCODE {id:08X}", xilinx::part_name(*id));
+                            match b.board {
+                                Some(expected) if xilinx::idcode_matches(*id, expected.idcode) => {
+                                    ui.horizontal(|ui| {
+                                        ui.monospace(text);
+                                        ui.colored_label(
+                                            egui::Color32::from_rgb(80, 180, 90),
+                                            "✔ matches",
+                                        );
+                                    });
+                                }
+                                Some(expected) => {
+                                    ui.horizontal(|ui| {
+                                        ui.monospace(text);
+                                        ui.colored_label(
+                                            visuals.error_fg_color,
+                                            format!(
+                                                "✘ expected {}",
+                                                xilinx::part_name(expected.idcode)
+                                            ),
+                                        );
+                                    });
+                                }
+                                None => {
+                                    ui.monospace(text);
+                                }
+                            }
+                        }
+                    }
+                    ui.end_row();
                 });
         });
     ui.interact(
