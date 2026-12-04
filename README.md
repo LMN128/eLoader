@@ -27,13 +27,17 @@ Windows: keep `ftd2xx.dll` next to `eloader.exe`. Settings and file slots are sa
 `eloader-settings.json` in the same folder. The executable is not signed yet; if SmartScreen
 appears, choose *More info → Run anyway*.
 
+## Download
+
+Ready-to-run packages for all platforms are on the [Releases](https://github.com/LMN128/eLoader/releases) page.
+
 ## Platforms
 
 | Platform | Package | USB access |
 |---|---|---|
 | Windows x64 | `eloader.exe` + `ftd2xx.dll` | FTDI D2XX (installed by Windows with the FTDI driver) |
-| Linux x64 / ARM64 | `eloader` (glibc 2.28+) | direct USB, needs the udev rule once |
-| macOS 11+ (Intel + Apple Silicon) | `eLeMeNt Loader.app` + `eloader` CLI | direct USB |
+| Linux x64 / ARM64 *(experimental)* | `eloader` (glibc 2.28+) | direct USB, needs the udev rule once |
+| macOS 11+ (Intel + Apple Silicon) *(experimental)* | `eLeMeNt Loader.app` + `eloader` CLI | direct USB |
 
 The USB access method can be changed with `--backend d2xx|usb` (or `ELOADER_BACKEND`).
 

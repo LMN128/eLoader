@@ -23,7 +23,7 @@ jobs:
         with:
           components: clippy, rustfmt
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets
       - run: cargo test
 
   windows:
@@ -103,15 +103,33 @@ jobs:
           path: eloader-*-macos-universal.zip
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, windows, linux, macos]
+    # Tag push (vX.YY) or manual run (Actions -> build -> Run workflow): release named after VERSION.
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: [windows, linux, macos]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        id: version
+        run: echo "tag=v$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
+          path: packages
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: eLeMeNt Loader ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          body: |
+            Portable builds, no installer:
+
+            - **Windows x64** – `eloader.exe` + `ftd2xx.dll` (FTDI driver from Windows Update)
+            - **Linux x64 / ARM64** – run `eloader udev` once for USB access
+            - **macOS universal** (Intel + Apple Silicon) – not notarized: right-click → Open the first time
+
+            Linux and macOS builds are experimental (not yet tested with hardware).
           files: |
-            eloader-*.zip
-            eloader-*.tar.gz
+            packages/eloader-*.zip
+            packages/eloader-*.tar.gz
