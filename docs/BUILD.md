@@ -38,3 +38,19 @@ Package: `target/x86_64-pc-windows-gnu/release/eloader.exe` + `third_party/ftdi/
 
 The application version is the content of the `VERSION` file (shown by `eloader --version`).
 Every commit increments it by 0.01 and is tagged `vX.YY`.
+
+## Linux x64 / ARM64 (any Linux host, cargo-zigbuild)
+
+```
+pip install ziglang && cargo install cargo-zigbuild
+cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.28
+cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.28
+```
+
+The `.2.28` suffix links against glibc 2.28, so the binary runs on older distributions too.
+
+## macOS and all platforms (GitHub Actions)
+
+`.github/workflows/build.yml` builds Windows, Linux (x64, ARM64) and a universal macOS app on every
+push to `main`; the packages are available as workflow artifacts. Pushing a tag `vX.YY` additionally
+creates a GitHub Release with all packages.

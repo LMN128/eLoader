@@ -5,8 +5,9 @@
 
 use std::collections::BTreeMap;
 
-use eloader_ftdi::Channel;
 use eloader_ftdi::d2xx::{ChannelInfo, D2xx, FT_DEVICE_2232H};
+use eloader_ftdi::usb::{self, UsbDeviceInfo, UsbPort};
+use eloader_ftdi::{Channel, FtdiPort};
 use eloader_jtag::Jtag;
 use serde::Serialize;
 
@@ -32,10 +33,58 @@ pub struct DetectedBoard {
     pub jtag_idcode: Option<std::result::Result<u32, String>>,
     /// Running design (USERCODE, USR_ACCESS, …), filled in together with `jtag_idcode`.
     pub design: Option<crate::xilinx::DesignInfo>,
+    /// USB access method used for this board ("d2xx" or "usb").
+    pub backend: &'static str,
     #[serde(skip)]
-    pub jtag_channel: ChannelInfo,
-    #[serde(skip)]
-    pub uart_channel: Option<ChannelInfo>,
+    pub connection: Connection,
+}
+
+/// How a detected board is reached.
+#[derive(Debug, Clone)]
+pub enum Connection {
+    /// FTDI D2XX driver: channel A (JTAG) and B (UART).
+    D2xx {
+        jtag: ChannelInfo,
+        uart: Option<ChannelInfo>,
+    },
+    /// Direct USB access (nusb).
+    Usb(UsbDeviceInfo),
+}
+
+/// USB access method.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    D2xx,
+    Usb,
+}
+
+impl Backend {
+    /// Backend from the environment variable `ELOADER_BACKEND` (`d2xx` / `usb`),
+    /// otherwise D2XX on Windows and direct USB elsewhere.
+    pub fn selected() -> Backend {
+        match std::env::var("ELOADER_BACKEND")
+            .map(|v| v.to_ascii_lowercase())
+            .as_deref()
+        {
+            Ok("d2xx") => Backend::D2xx,
+            Ok("usb") => Backend::Usb,
+            _ if cfg!(windows) => Backend::D2xx,
+            _ => Backend::Usb,
+        }
+    }
+
+    pub fn set(backend: Backend) {
+        // SAFETY: called at start-up before other threads read the environment.
+        unsafe {
+            std::env::set_var(
+                "ELOADER_BACKEND",
+                match backend {
+                    Backend::D2xx => "d2xx",
+                    Backend::Usb => "usb",
+                },
+            )
+        };
+    }
 }
 
 impl DetectedBoard {
@@ -50,11 +99,42 @@ impl DetectedBoard {
     }
 }
 
-/// Detect connected boards through D2XX.
+/// Detect connected boards with the selected backend (see [`Backend::selected`]).
 ///
-/// When `read_eeprom` is set, every free board is opened briefly to read its
-/// manufacturer string.
+/// With D2XX and `read_eeprom` set, every free board is opened briefly to read its
+/// manufacturer string (direct USB reads it from the string descriptors).
 pub fn detect_boards(read_eeprom: bool) -> Result<Vec<DetectedBoard>> {
+    let mut boards = match Backend::selected() {
+        Backend::D2xx => detect_d2xx(read_eeprom)?,
+        Backend::Usb => detect_usb()?,
+    };
+    for (i, b) in boards.iter_mut().enumerate() {
+        b.index = i;
+    }
+    Ok(boards)
+}
+
+fn detect_usb() -> Result<Vec<DetectedBoard>> {
+    let mut devices = usb::list_ft2232h()?;
+    devices.sort_by(|a, b| a.location.cmp(&b.location));
+    Ok(devices
+        .into_iter()
+        .map(|d| DetectedBoard {
+            index: 0,
+            manufacturer: Some(d.manufacturer.clone()).filter(|s| !s.is_empty()),
+            board: boards::by_description(&d.product),
+            description: d.product.clone(),
+            serial: d.serial.clone(),
+            in_use: false,
+            jtag_idcode: None,
+            design: None,
+            backend: "usb",
+            connection: Connection::Usb(d),
+        })
+        .collect())
+}
+
+fn detect_d2xx(read_eeprom: bool) -> Result<Vec<DetectedBoard>> {
     let d2xx = D2xx::get()?;
     let channels = d2xx.list_channels()?;
 
@@ -106,12 +186,9 @@ pub fn detect_boards(read_eeprom: bool) -> Result<Vec<DetectedBoard>> {
             in_use: a.in_use,
             jtag_idcode: None,
             design: None,
-            jtag_channel: a,
-            uart_channel: b,
+            backend: "d2xx",
+            connection: Connection::D2xx { jtag: a, uart: b },
         });
-    }
-    for (i, b) in boards.iter_mut().enumerate() {
-        b.index = i;
     }
     Ok(boards)
 }
@@ -153,8 +230,18 @@ pub fn probe(board: &DetectedBoard) -> Result<(u32, Option<crate::xilinx::Design
 
 /// Open the JTAG channel of a board in MPSSE mode.
 pub fn open_jtag(board: &DetectedBoard, freq_hz: u32) -> Result<Jtag> {
-    let d2xx = D2xx::get()?;
-    let mut port = d2xx.open(&board.jtag_channel)?;
-    port.configure_for_mpsse()?;
-    Ok(Jtag::new(Box::new(port), freq_hz)?)
+    let port: Box<dyn FtdiPort> = match &board.connection {
+        Connection::D2xx { jtag, .. } => {
+            let mut port = D2xx::get()?.open(jtag)?;
+            port.configure_for_mpsse()?;
+            Box::new(port)
+        }
+        Connection::Usb(device) => {
+            let mut port = UsbPort::open(device, Channel::A)?;
+            port.set_latency_timer(2)?;
+            port.purge()?;
+            Box::new(port)
+        }
+    };
+    Ok(Jtag::new(port, freq_hz)?)
 }

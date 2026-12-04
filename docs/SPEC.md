@@ -194,7 +194,7 @@ Own bridge (Vivado 2026.1), a new design replacing `au-bridge` / `mb-bridge`. Fu
 
 ## 6. Distribution
 
-- **Windows x64 first** (test target), other platforms afterwards.
+- Windows x64 (D2XX), Linux x64 / ARM64 and macOS universal (direct USB via `nusb`); built by GitHub Actions.
 - Portable files, no installer, published as GitHub Releases:
   - `eloader-<ver>-windows-x64.zip` (`eloader.exe` + `ftd2xx.dll`), later `…-windows-arm64.zip`
   - `eloader-<ver>-linux-x64`, `…-linux-arm64` (static binary, possibly AppImage)

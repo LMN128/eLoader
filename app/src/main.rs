@@ -23,12 +23,17 @@ const VERSION: &str = env!("ELOADER_VERSION");
 #[derive(Parser)]
 #[command(name = "eloader", version = VERSION, about, long_about = None)]
 struct Cli {
+    /// USB access method: d2xx (FTDI driver, default on Windows) or usb (direct, default on Linux / macOS).
+    #[arg(long, global = true, value_parser = ["d2xx", "usb"])]
+    backend: Option<String>,
     #[command(subcommand)]
     command: Option<Command>,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    /// Print the Linux udev rule that gives users access to the boards.
+    Udev,
     /// List connected boards.
     List {
         /// Machine-readable JSON output.
@@ -113,6 +118,11 @@ mod exit {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    match cli.backend.as_deref() {
+        Some("d2xx") => eloader_core::Backend::set(eloader_core::Backend::D2xx),
+        Some("usb") => eloader_core::Backend::set(eloader_core::Backend::Usb),
+        _ => {}
+    }
     let result = match cli.command {
         None => {
             hide_console_if_owned();
@@ -144,6 +154,15 @@ fn main() -> ExitCode {
         Some(Command::Verify { file, device }) => cmd_verify(&file, &device),
         Some(Command::Erase { device }) => cmd_erase(&device),
         Some(Command::Read { file, size, device }) => cmd_read(&file, size, &device),
+        Some(Command::Udev) => {
+            print!("{}", eloader_ftdi::usb::UDEV_RULE);
+            eprintln!();
+            eprintln!("Install (Linux):");
+            eprintln!("  eloader udev | sudo tee /etc/udev/rules.d/99-eloader.rules");
+            eprintln!("  sudo udevadm control --reload-rules && sudo udevadm trigger");
+            eprintln!("Then unplug and replug the board.");
+            Ok(())
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -182,6 +201,7 @@ fn print_board(b: &DetectedBoard) {
     if let Some(board) = b.board {
         status.push_str(&format!(" ({})", board.fpga));
     }
+    status.push_str(&format!("  [{}]", b.backend));
     if b.in_use {
         status.push_str("  [in use by another application]");
     }

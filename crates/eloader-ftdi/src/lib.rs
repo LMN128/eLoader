@@ -4,6 +4,7 @@
 //! FTDI access for eLeMeNt Loader.
 //!
 //! * [`d2xx`] – FTDI D2XX driver, loaded at runtime (`ftd2xx.dll` / `libftd2xx`).
+//! * [`usb`] – direct USB access (nusb), no FTDI driver needed.
 //! * [`mpsse`] – MPSSE engine setup and clock configuration (FTDI AN_108).
 //!
 //! Additional permission under GNU GPL version 3 section 7: linking this code with the
@@ -12,6 +13,7 @@
 
 pub mod d2xx;
 pub mod mpsse;
+pub mod usb;
 
 use std::time::Duration;
 

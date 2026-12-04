@@ -3,7 +3,7 @@
 Loader for eLeMeNt and Alchitry boards (Au, Au+, Au V2, Pt V2, MB03+ Ultimate, RetroCoreX):
 program RAM, program / erase / verify SPI flash and a serial monitor, as a single executable (GUI + CLI).
 
-**Status:** early development – Windows x64 test builds (GUI, RAM and flash programming, verify, erase). See [docs/SPEC.md](docs/SPEC.md).
+**Status:** early development – Windows x64, Linux x64 / ARM64 and macOS (universal) builds. See [docs/SPEC.md](docs/SPEC.md).
 
 ## Usage (current test build)
 
@@ -26,6 +26,28 @@ Each board is shown as manufacturer / product description / serial number, as st
 Windows: keep `ftd2xx.dll` next to `eloader.exe`. Settings and file slots are saved in
 `eloader-settings.json` in the same folder. The executable is not signed yet; if SmartScreen
 appears, choose *More info → Run anyway*.
+
+## Platforms
+
+| Platform | Package | USB access |
+|---|---|---|
+| Windows x64 | `eloader.exe` + `ftd2xx.dll` | FTDI D2XX (installed by Windows with the FTDI driver) |
+| Linux x64 / ARM64 | `eloader` (glibc 2.28+) | direct USB, needs the udev rule once |
+| macOS 11+ (Intel + Apple Silicon) | `eLeMeNt Loader.app` + `eloader` CLI | direct USB |
+
+The USB access method can be changed with `--backend d2xx|usb` (or `ELOADER_BACKEND`).
+
+**Linux** – allow access to the boards once (then replug the board):
+
+```
+eloader udev | sudo tee /etc/udev/rules.d/99-eloader.rules
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
+Only the JTAG channel is detached from the `ftdi_sio` driver; the UART channel stays a serial port.
+
+**macOS** – the app is not notarized: right-click → *Open* the first time, or run
+`xattr -dr com.apple.quarantine "eLeMeNt Loader.app"`.
 
 ## Building
 

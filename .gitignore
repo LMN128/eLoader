@@ -1,5 +1,5 @@
 # ============================================================
-# eLeMeNt Loader – .gitignore
+# eLeMeNt Loader - .gitignore
 # ============================================================
 
 # ---------- Rust / Cargo ----------
@@ -7,11 +7,10 @@
 **/target/
 **/*.rs.bk
 *.pdb
-# Cargo.lock se commituje (aplikace, ne knihovna)
+# Cargo.lock is committed (application, not a library)
 
-# ---------- Tauri / frontend ----------
+# ---------- Web frontend (not used) ----------
 node_modules/
-dist/
 .vite/
 .svelte-kit/
 src-tauri/gen/schemas/
@@ -22,7 +21,7 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# ---------- Instalátory / build výstupy ----------
+# ---------- Installers / build output ----------
 *.msi
 *.exe
 *.dmg
@@ -34,7 +33,7 @@ eloader-settings.json
 /out/
 
 # ---------- Vivado (bridge bitstream) ----------
-# Commitujeme jen zdroje (.v/.sv/.vhd, .xdc, .tcl, .xci, .xpr); generované věci ne
+# Only sources are committed (.v/.sv/.vhd, .xdc, .tcl, .xci, .xpr), no generated files
 *.cache/
 *.hw/
 *.runs/
@@ -52,14 +51,14 @@ vivado*.zip
 *.webtalk
 webtalk*
 usage_statistics_webtalk.*
-# Výsledné bitstreamy se do repa dávají jen záměrně (bridge/bin) – jinde ignorovat
+# Bitstreams are committed only on purpose (bridge/bin), ignored elsewhere
 *.bit
 !bridge/bin/*.bit
-# .bin bridge souborů povolit pouze v adresáři bridge/bin
+# allow bridge .bin files only in bridge/bin
 *.bin
 !bridge/bin/*.bin
 
-# ---------- Lokální konfigurace a tajné údaje ----------
+# ---------- Local configuration and secrets ----------
 .env
 .env.*
 *.pfx

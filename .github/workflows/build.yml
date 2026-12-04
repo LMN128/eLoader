@@ -1,0 +1,117 @@
+# Builds eLeMeNt Loader for Windows, Linux and macOS.
+# Runs on every push to main (artifacts) and creates a GitHub Release for tags v*.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release
+      - name: Package
+        shell: pwsh
+        run: |
+          $v = (Get-Content VERSION).Trim()
+          $d = "eloader-$v-windows-x64"
+          New-Item -ItemType Directory $d | Out-Null
+          Copy-Item target/release/eloader.exe, third_party/ftdi/windows-x64/ftd2xx.dll, README.md, LICENSE, NOTICE.md $d
+          Compress-Archive -Path "$d/*" -DestinationPath "$d.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: eloader-*-windows-x64.zip
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu
+      - name: Install zig and cargo-zigbuild
+        run: |
+          python3 -m pip install --user --break-system-packages ziglang
+          cargo install --locked cargo-zigbuild
+      # glibc 2.28: runs on Debian 10 / Ubuntu 18.10 and newer
+      - run: cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.28
+      - run: cargo zigbuild --release --target aarch64-unknown-linux-gnu.2.28
+      - name: Package
+        run: |
+          v=$(tr -d '[:space:]' < VERSION)
+          for arch in x64:x86_64 arm64:aarch64; do
+            name=${arch%%:*}; triple=${arch##*:}-unknown-linux-gnu
+            d=eloader-$v-linux-$name
+            mkdir $d
+            cp target/$triple/release/eloader dist/linux/99-eloader.rules README.md LICENSE NOTICE.md $d/
+            tar czf $d.tar.gz $d
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: eloader-*-linux-*.tar.gz
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin, aarch64-apple-darwin
+      - run: cargo build --release --target x86_64-apple-darwin
+      - run: cargo build --release --target aarch64-apple-darwin
+      - name: Package universal app
+        run: |
+          v=$(tr -d '[:space:]' < VERSION)
+          d=eloader-$v-macos-universal
+          app="$d/eLeMeNt Loader.app"
+          mkdir -p "$app/Contents/MacOS"
+          lipo -create -output "$app/Contents/MacOS/eloader" \
+            target/x86_64-apple-darwin/release/eloader target/aarch64-apple-darwin/release/eloader
+          sed "s/@VERSION@/$v/g" dist/macos/Info.plist > "$app/Contents/Info.plist"
+          # ad-hoc signature (required to run on Apple Silicon)
+          codesign --force --deep --sign - "$app"
+          cp "$app/Contents/MacOS/eloader" "$d/eloader"
+          cp README.md LICENSE NOTICE.md $d/
+          ditto -c -k --keepParent $d $d.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-universal
+          path: eloader-*-macos-universal.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, windows, linux, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            eloader-*.zip
+            eloader-*.tar.gz
