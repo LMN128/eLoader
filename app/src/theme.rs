@@ -113,10 +113,10 @@ fn style_for(p: &Palette) -> egui::Style {
     let mut style = egui::Style::default();
     style.text_styles = [
         (TextStyle::Heading, FontId::new(20.0, semibold())),
-        (TextStyle::Body, FontId::new(14.0, FontFamily::Proportional)),
+        (TextStyle::Body, FontId::new(13.0, FontFamily::Proportional)),
         (
             TextStyle::Button,
-            FontId::new(14.0, FontFamily::Proportional),
+            FontId::new(13.0, FontFamily::Proportional),
         ),
         (
             TextStyle::Small,
@@ -130,9 +130,9 @@ fn style_for(p: &Palette) -> egui::Style {
     .into();
 
     let s = &mut style.spacing;
-    s.item_spacing = Vec2::new(8.0, 8.0);
-    s.button_padding = Vec2::new(14.0, 6.0);
-    s.interact_size = Vec2::new(40.0, 28.0);
+    s.item_spacing = Vec2::new(8.0, 5.0);
+    s.button_padding = Vec2::new(12.0, 4.0);
+    s.interact_size = Vec2::new(40.0, 24.0);
     s.window_margin = Margin::same(16);
 
     let v = &mut style.visuals;
@@ -215,7 +215,7 @@ pub fn apply(ctx: &egui::Context, dark: bool, scale: f32, fonts_installed: &mut 
 
 /// Grouped-list section title, e.g. "BOARDS".
 pub fn section(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(6.0);
+    ui.add_space(2.0);
     ui.label(
         egui::RichText::new(title.to_uppercase())
             .size(11.5)
@@ -228,7 +228,7 @@ pub fn card(selected: bool, p: &Palette) -> egui::Frame {
     egui::Frame::new()
         .fill(p.card)
         .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::symmetric(16, 12))
+        .inner_margin(Margin::symmetric(14, 8))
         .stroke(if selected {
             Stroke::new(2.0, p.accent)
         } else {
@@ -251,21 +251,21 @@ pub fn primary(text: &str, p: &Palette) -> egui::Button<'static> {
     )
     .fill(p.accent)
     .corner_radius(CornerRadius::same(8))
-    .min_size(Vec2::new(132.0, 32.0))
+    .min_size(Vec2::new(124.0, 28.0))
 }
 
 /// Gray button.
 pub fn secondary(text: &str) -> egui::Button<'static> {
     egui::Button::new(text.to_string())
         .corner_radius(CornerRadius::same(8))
-        .min_size(Vec2::new(110.0, 32.0))
+        .min_size(Vec2::new(104.0, 28.0))
 }
 
 /// Gray button with red text (destructive action).
 pub fn destructive(text: &str, p: &Palette) -> egui::Button<'static> {
     egui::Button::new(egui::RichText::new(text.to_string()).color(p.red))
         .corner_radius(CornerRadius::same(8))
-        .min_size(Vec2::new(90.0, 32.0))
+        .min_size(Vec2::new(84.0, 28.0))
 }
 
 /// Small rounded label ("pill"), e.g. a status badge.

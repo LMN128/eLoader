@@ -28,12 +28,12 @@ pub fn run() -> anyhow::Result<()> {
     let settings = Settings::load();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(format!("eLeMeNt Loader {VERSION}"))
-        .with_inner_size([820.0, 680.0])
-        .with_min_inner_size([620.0, 480.0])
+        .with_inner_size([820.0, 600.0])
+        .with_min_inner_size([600.0, 400.0])
         .with_maximized(settings.window_maximized)
         .with_drag_and_drop(true);
     if let Some(w) = settings.window {
-        viewport = viewport.with_inner_size([w.width.max(620.0), w.height.max(480.0)]);
+        viewport = viewport.with_inner_size([w.width.max(600.0), w.height.max(400.0)]);
         // Ignore positions far off screen (e.g. a monitor that is no longer connected).
         if w.x > -200.0 && w.y > -200.0 && w.x < 10_000.0 && w.y < 10_000.0 {
             viewport = viewport.with_position([w.x, w.y]);
@@ -516,7 +516,7 @@ impl LoaderApp {
         }
         let row_layout = egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true);
         ui.with_layout(row_layout, |ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
+            ui.spacing_mut().item_spacing = egui::vec2(10.0, 8.0);
             for (i, b) in boards.iter().enumerate() {
                 let selected = b.key() == self.selected_serial;
                 if board_card(ui, i, b, selected).clicked() && !selected {
@@ -569,7 +569,6 @@ impl LoaderApp {
                     .family(theme::semibold()),
                 );
             });
-            ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 let ready = !busy && has_board && has_file;
                 if ui
@@ -605,8 +604,7 @@ impl LoaderApp {
                 if busy && ui.add(theme::secondary("Cancel")).clicked() {
                     self.cancel.store(true, Ordering::Relaxed);
                 }
-            });
-            ui.horizontal(|ui| {
+                ui.add_space(8.0);
                 if ui
                     .checkbox(
                         &mut self.settings.verify_after_programming,
@@ -620,7 +618,6 @@ impl LoaderApp {
                     theme::pill(ui, "Whole flash is erased before programming", p.orange);
                 }
             });
-            ui.add_space(6.0);
             self.ui_progress(ui, busy);
         });
     }
@@ -633,7 +630,7 @@ impl LoaderApp {
         let mut changed = false;
         const BUTTONS_WIDTH: f32 = 180.0;
         theme::card(false, &p)
-            .inner_margin(egui::Margin::symmetric(6, 6))
+            .inner_margin(egui::Margin::symmetric(4, 4))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 for i in 0..SLOT_COUNT {
@@ -655,7 +652,7 @@ impl LoaderApp {
                     let row = egui::Frame::new()
                         .fill(fill)
                         .corner_radius(egui::CornerRadius::same(8))
-                        .inner_margin(egui::Margin::symmetric(8, 6))
+                        .inner_margin(egui::Margin::symmetric(8, 2))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 if ui
@@ -682,8 +679,8 @@ impl LoaderApp {
                                 }
                                 let width = (ui.available_width() - BUTTONS_WIDTH).max(200.0);
                                 ui.allocate_ui_with_layout(
-                                    egui::vec2(width, 0.0),
-                                    egui::Layout::top_down(egui::Align::Min),
+                                    egui::vec2(width, ui.spacing().interact_size.y),
+                                    egui::Layout::left_to_right(egui::Align::Center),
                                     |ui| {
                                         ui.set_width(width);
                                         ui.spacing_mut().item_spacing.y = 2.0;
@@ -756,8 +753,9 @@ impl LoaderApp {
 
     /// Progress "thermometer": phase steps, percentage / ETA, rounded bar and status line.
     fn ui_progress(&mut self, ui: &mut egui::Ui, busy: bool) {
-        const BAR_HEIGHT: f32 = 14.0;
+        const BAR_HEIGHT: f32 = 10.0;
         let p = theme::pal(ui);
+        ui.spacing_mut().item_spacing.y = 3.0;
         let status = self.log.last().cloned().unwrap_or_default();
         if let Some(prog) = &self.progress {
             let color = phase_color(&prog.phase, &p);
@@ -966,33 +964,33 @@ impl eframe::App for LoaderApp {
             .frame(
                 egui::Frame::new()
                     .fill(p.window)
-                    .inner_margin(egui::Margin::symmetric(18, 10)),
+                    .inner_margin(egui::Margin::symmetric(16, 6)),
             )
             .show(ui, |ui| self.ui_top_bar(ui));
         egui::Panel::bottom("log")
             .resizable(true)
-            .default_size(150.0)
+            .default_size(90.0)
             .frame(
                 egui::Frame::new()
                     .fill(p.card)
                     .stroke(egui::Stroke::new(1.0, p.separator))
-                    .inner_margin(egui::Margin::symmetric(18, 8)),
+                    .inner_margin(egui::Margin::symmetric(16, 4)),
             )
             .show(ui, |ui| self.ui_log(ui));
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(p.window)
-                    .inner_margin(egui::Margin::symmetric(18, 6)),
+                    .inner_margin(egui::Margin::symmetric(16, 2)),
             )
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         self.ui_boards(ui);
-                        ui.add_space(8.0);
+                        ui.add_space(2.0);
                         self.ui_programming(ui);
-                        ui.add_space(8.0);
+                        ui.add_space(2.0);
                         self.ui_slots(ui);
                         ui.add_space(12.0);
                     });
@@ -1142,7 +1140,7 @@ fn board_card(
     let visuals = ui.visuals().clone();
     let inner = theme::card(selected, &p).show(ui, |ui| {
         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.set_min_width(320.0);
+            ui.set_min_width(300.0);
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new(b.board_name())
@@ -1156,10 +1154,10 @@ fn board_card(
                     theme::pill(ui, "In use", p.orange);
                 }
             });
-            ui.add_space(2.0);
+
             egui::Grid::new(("board_card", index))
                 .num_columns(2)
-                .spacing([14.0, 3.0])
+                .spacing([12.0, 1.0])
                 .show(ui, |ui| {
                     let row = |ui: &mut egui::Ui, label: &str, value: &str| {
                         ui.label(egui::RichText::new(label).color(p.secondary));
@@ -1256,42 +1254,42 @@ fn slot_details(
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| slot.path.clone());
+    // One line: file name, status pills, details.
     ui.horizontal(|ui| {
-        ui.add(
-            egui::Label::new(egui::RichText::new(file_name).family(theme::semibold())).truncate(),
-        )
-        .on_hover_text(&slot.path);
+        ui.label(egui::RichText::new(file_name).family(theme::semibold()))
+            .on_hover_text(&slot.path);
         let running = board
             .and_then(|b| b.design)
             .is_some_and(|d| d.done && Some(d.usr_access) == info.usr_access);
         if running {
             theme::pill(ui, "Running", p.green);
         }
+        if let (Some(h), Some(b)) = (&info.header, board.and_then(|b| b.board))
+            && normalize_part(&h.part) != normalize_part(b.fpga)
+        {
+            ui.label(egui::RichText::new("⚠").color(p.orange))
+                .on_hover_text(format!(
+                    "Part {} does not match {} ({})",
+                    h.part, b.name, b.fpga
+                ));
+        }
+        if let Some(e) = &info.error {
+            ui.add(egui::Label::new(egui::RichText::new(e).color(p.red)).truncate());
+            return;
+        }
+        let mut details = match &info.build_time {
+            Some(t) => format!("Built {t}"),
+            None => "Build date unknown".into(),
+        };
+        details.push_str(&format!(" · {}", format_size(info.size)));
+        if let Some(m) = info.modified {
+            details.push_str(&format!(" · {}", format_time(m)));
+        }
+        if let Some(h) = &info.header {
+            details.push_str(&format!(" · {}", h.part));
+        }
+        ui.add(egui::Label::new(egui::RichText::new(details).color(p.secondary)).truncate());
     });
-    if let Some(e) = &info.error {
-        ui.colored_label(p.red, e);
-        return;
-    }
-    let mut details = match &info.build_time {
-        Some(t) => format!("Built {t}"),
-        None => "Build date unknown".into(),
-    };
-    details.push_str(&format!(" · {}", format_size(info.size)));
-    if let Some(m) = info.modified {
-        details.push_str(&format!(" · {}", format_time(m)));
-    }
-    if let Some(h) = &info.header {
-        details.push_str(&format!(" · {}", h.part));
-    }
-    ui.add(egui::Label::new(egui::RichText::new(details).color(p.secondary)).truncate());
-    if let (Some(h), Some(b)) = (&info.header, board.and_then(|b| b.board))
-        && normalize_part(&h.part) != normalize_part(b.fpga)
-    {
-        ui.colored_label(
-            p.orange,
-            format!("Part {} does not match {} ({})", h.part, b.name, b.fpga),
-        );
-    }
 }
 
 /// "Design" row of a board card: build time (USR_ACCESS), USERCODE, boot status.
