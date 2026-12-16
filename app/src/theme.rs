@@ -129,6 +129,9 @@ fn style_for(p: &Palette) -> egui::Style {
     ]
     .into();
 
+    // Labels are not selectable: clicks go through to the slot rows / cards below.
+    style.interaction.selectable_labels = false;
+
     let s = &mut style.spacing;
     s.item_spacing = Vec2::new(8.0, 5.0);
     s.button_padding = Vec2::new(12.0, 4.0);

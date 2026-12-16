@@ -643,6 +643,22 @@ impl LoaderApp {
                             egui::Stroke::new(1.0, p.separator),
                         );
                     }
+                    // Click anywhere on the row selects the slot. The background is registered
+                    // before the row content (with last frame's rectangle), so the buttons and
+                    // the name field on top of it keep receiving their own clicks.
+                    if self.slot_rects[i].is_positive()
+                        && ui
+                            .interact(
+                                self.slot_rects[i],
+                                ui.scope_id().with(("slot_row", i)),
+                                egui::Sense::click(),
+                            )
+                            .clicked()
+                        && self.settings.selected_slot != i
+                    {
+                        self.settings.selected_slot = i;
+                        changed = true;
+                    }
                     let selected = self.settings.selected_slot == i;
                     let fill = if selected {
                         p.accent.gamma_multiply(0.12)
@@ -721,19 +737,6 @@ impl LoaderApp {
                             });
                         });
                     self.slot_rects[i] = row.response.rect;
-                    // Click anywhere on the row selects the slot.
-                    if ui
-                        .interact(
-                            row.response.rect,
-                            ui.scope_id().with(("slot_row", i)),
-                            egui::Sense::click(),
-                        )
-                        .clicked()
-                        && self.settings.selected_slot != i
-                    {
-                        self.settings.selected_slot = i;
-                        changed = true;
-                    }
                 }
             });
         if let Some(i) = browse {
