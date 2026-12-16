@@ -1,12 +1,17 @@
 # Builds eLeMeNt Loader for Windows, Linux and macOS.
-# Runs on every push to main (artifacts) and creates a GitHub Release for tags v*.
+# Every push to main builds all platforms and publishes a GitHub Release named
+# after VERSION (vX.YY). Tags are not a trigger, so pushing main together with
+# its tag runs the workflow only once.
 name: build
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -103,8 +108,9 @@ jobs:
           path: eloader-*-macos-universal.zip
 
   release:
-    # Tag push (vX.YY) or manual run (Actions -> build -> Run workflow): release named after VERSION.
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    # Every push to main (and manual runs on main): release named after VERSION.
+    # An existing release with the same tag is updated in place.
+    if: github.ref == 'refs/heads/main'
     needs: [windows, linux, macos]
     runs-on: ubuntu-latest
     steps:
@@ -121,6 +127,8 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: eLeMeNt Loader ${{ steps.version.outputs.tag }}
           target_commitish: ${{ github.sha }}
+          make_latest: true
+          overwrite_files: true
           generate_release_notes: true
           body: |
             Portable builds, no installer:

@@ -52,5 +52,5 @@ The `.2.28` suffix links against glibc 2.28, so the binary runs on older distrib
 ## macOS and all platforms (GitHub Actions)
 
 `.github/workflows/build.yml` builds Windows, Linux (x64, ARM64) and a universal macOS app on every
-push to `main`; the packages are available as workflow artifacts. Pushing a tag `vX.YY` additionally
-creates a GitHub Release with all packages.
+push to `main` and publishes them as a GitHub Release named after `VERSION` (`vX.YY`). If that
+release already exists it is updated. A manual run (Actions → build → Run workflow) does the same.
