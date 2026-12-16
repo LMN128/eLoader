@@ -23,7 +23,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -34,7 +34,7 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release
       - name: Package
@@ -45,7 +45,7 @@ jobs:
           New-Item -ItemType Directory $d | Out-Null
           Copy-Item target/release/eloader.exe, third_party/ftdi/windows-x64/ftd2xx.dll, README.md, LICENSE, NOTICE.md $d
           Compress-Archive -Path "$d/*" -DestinationPath "$d.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: windows-x64
           path: eloader-*-windows-x64.zip
@@ -53,7 +53,7 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu
@@ -74,7 +74,7 @@ jobs:
             cp target/$triple/release/eloader dist/linux/99-eloader.rules README.md LICENSE NOTICE.md $d/
             tar czf $d.tar.gz $d
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: linux
           path: eloader-*-linux-*.tar.gz
@@ -82,7 +82,7 @@ jobs:
   macos:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-apple-darwin, aarch64-apple-darwin
@@ -102,7 +102,7 @@ jobs:
           cp "$app/Contents/MacOS/eloader" "$d/eloader"
           cp README.md LICENSE NOTICE.md $d/
           ditto -c -k --keepParent $d $d.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: macos-universal
           path: eloader-*-macos-universal.zip
@@ -110,15 +110,19 @@ jobs:
   release:
     # Every push to main (and manual runs on main): release named after VERSION.
     # An existing release with the same tag is updated in place.
-    if: github.ref == 'refs/heads/main'
+    # Windows and Linux must succeed; macOS is added when it built (hosted macOS
+    # runners are sometimes unavailable), a later run updates the release.
+    if: >-
+      always() && github.ref == 'refs/heads/main' &&
+      needs.windows.result == 'success' && needs.linux.result == 'success'
     needs: [windows, linux, macos]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Version
         id: version
         run: echo "tag=v$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: packages
           merge-multiple: true
