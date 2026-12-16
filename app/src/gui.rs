@@ -764,7 +764,7 @@ impl LoaderApp {
             let color = phase_color(&prog.phase, &p);
             ui.horizontal(|ui| {
                 for done in &prog.done_phases {
-                    ui.label(egui::RichText::new(format!("✔ {done}")).color(p.green));
+                    ui.label(egui::RichText::new(format!("✓ {done}")).color(p.green));
                     ui.label(egui::RichText::new("›").color(p.secondary));
                 }
                 ui.label(
@@ -803,7 +803,7 @@ impl LoaderApp {
         } else if let Some((ok, text, _)) = &self.last_result {
             let color = if *ok { p.green } else { p.red };
             ui.label(
-                egui::RichText::new(if *ok { "✔ Done" } else { "✘ Failed" })
+                egui::RichText::new(if *ok { "✓ Done" } else { "× Failed" })
                     .family(theme::semibold())
                     .color(color),
             );
@@ -1205,14 +1205,14 @@ fn board_card(
                                     Some(expected)
                                         if xilinx::idcode_matches(*id, expected.idcode) =>
                                     {
-                                        ui.label(egui::RichText::new("✔").color(p.green))
+                                        ui.label(egui::RichText::new("✓").color(p.green))
                                             .on_hover_text("IDCODE matches the board");
                                     }
                                     Some(expected) => {
                                         ui.colored_label(
                                             p.red,
                                             format!(
-                                                "✘ expected {}",
+                                                "× expected {}",
                                                 xilinx::part_name(expected.idcode)
                                             ),
                                         );
