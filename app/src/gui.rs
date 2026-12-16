@@ -16,6 +16,7 @@ use eloader_core::{DetectedBoard, detect_boards, open_jtag, ops, probe, xilinx};
 
 use crate::VERSION;
 use crate::settings::{SLOT_COUNT, Settings, Slot, WindowGeometry};
+use crate::theme;
 
 const DETECT_INTERVAL: Duration = Duration::from_millis(1500);
 const SLOT_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
@@ -59,15 +60,15 @@ struct ProgressState {
     done_phases: Vec<String>,
 }
 
-/// Bar color per phase.
-fn phase_color(phase: &str) -> egui::Color32 {
+/// Bar color per phase (Apple system colors).
+fn phase_color(phase: &str, p: &theme::Palette) -> egui::Color32 {
     match phase {
-        "Bridge" => egui::Color32::from_rgb(90, 110, 150),
-        "Erase" => egui::Color32::from_rgb(200, 120, 30),
-        "Write" => egui::Color32::from_rgb(40, 110, 200),
-        "Verify" => egui::Color32::from_rgb(40, 150, 90),
-        "Read" => egui::Color32::from_rgb(40, 150, 150),
-        _ => egui::Color32::from_rgb(130, 80, 190), // RAM
+        "Bridge" => p.indigo,
+        "Erase" => p.orange,
+        "Write" => p.accent,
+        "Verify" => p.green,
+        "Read" => p.teal,
+        _ => p.purple, // RAM
     }
 }
 
@@ -114,6 +115,7 @@ struct LoaderApp {
     show_settings: bool,
     show_about: bool,
     applied_style: Option<(bool, f32)>,
+    fonts_installed: bool,
     known_boards: Vec<String>,
     last_detect_error: Option<String>,
     /// Window geometry changed and not yet saved (debounced).
@@ -144,6 +146,7 @@ impl LoaderApp {
             show_settings: false,
             show_about: false,
             applied_style: None,
+            fonts_installed: false,
             known_boards: Vec::new(),
             last_detect_error: None,
             geometry_dirty_since: None,
@@ -352,12 +355,7 @@ impl LoaderApp {
     fn apply_style(&mut self, ctx: &egui::Context) {
         let wanted = (self.settings.dark_theme, self.settings.ui_scale);
         if self.applied_style != Some(wanted) {
-            ctx.set_visuals(if wanted.0 {
-                egui::Visuals::dark()
-            } else {
-                egui::Visuals::light()
-            });
-            ctx.set_zoom_factor(wanted.1);
+            theme::apply(ctx, wanted.0, wanted.1, &mut self.fonts_installed);
             self.applied_style = Some(wanted);
         }
     }
@@ -476,13 +474,19 @@ impl LoaderApp {
     // ------------------------------------------------------------------ UI parts
 
     fn ui_top_bar(&mut self, ui: &mut egui::Ui) {
+        let p = theme::pal(ui);
         ui.horizontal(|ui| {
-            ui.heading("eLeMeNt Loader");
+            ui.label(
+                egui::RichText::new("eLeMeNt Loader")
+                    .size(20.0)
+                    .family(theme::semibold()),
+            );
+            ui.label(egui::RichText::new(VERSION).color(p.secondary));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("About").clicked() {
+                if ui.add(egui::Button::new("About").frame(false)).clicked() {
                     self.show_about = true;
                 }
-                if ui.button("Settings").clicked() {
+                if ui.add(egui::Button::new("Settings").frame(false)).clicked() {
                     self.show_settings = true;
                 }
             });
@@ -490,14 +494,21 @@ impl LoaderApp {
     }
 
     fn ui_boards(&mut self, ui: &mut egui::Ui) {
-        ui.strong("Boards");
+        let p = theme::pal(ui);
+        theme::section(ui, "Boards");
         let boards = self.boards.lock().unwrap().clone();
         if let Some(e) = self.detect_error.lock().unwrap().clone() {
-            ui.colored_label(ui.visuals().error_fg_color, e);
+            theme::card(false, &p).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.colored_label(p.red, e);
+            });
             return;
         }
         if boards.is_empty() {
-            ui.label("No board connected.");
+            theme::card(false, &p).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(egui::RichText::new("No board connected").color(p.secondary));
+            });
             return;
         }
         if !boards.iter().any(|b| b.key() == self.selected_serial) {
@@ -505,6 +516,7 @@ impl LoaderApp {
         }
         let row_layout = egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true);
         ui.with_layout(row_layout, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
             for (i, b) in boards.iter().enumerate() {
                 let selected = b.key() == self.selected_serial;
                 if board_card(ui, i, b, selected).clicked() && !selected {
@@ -515,134 +527,218 @@ impl LoaderApp {
         });
     }
 
+    /// Programming card: target, action buttons, options, progress and status.
+    fn ui_programming(&mut self, ui: &mut egui::Ui) {
+        let p = theme::pal(ui);
+        theme::section(ui, "Programming");
+        let busy = self.busy.load(Ordering::Relaxed);
+        let board = self.selected_board();
+        let has_board = board.is_some();
+        let slot_index = self.settings.selected_slot;
+        let slot = self.settings.slots[slot_index].clone();
+        let has_file = !slot.path.is_empty();
+        theme::card(false, &p).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            // Target: which file goes to which board.
+            ui.horizontal(|ui| {
+                let file = if has_file {
+                    let name = Path::new(&slot.path)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    if slot.name.is_empty() {
+                        name
+                    } else {
+                        format!("{} ({name})", slot.name)
+                    }
+                } else {
+                    "empty".into()
+                };
+                ui.label(
+                    egui::RichText::new(format!("Slot {}", slot_index + 1)).color(p.secondary),
+                );
+                ui.label(egui::RichText::new(file).family(theme::semibold()));
+                ui.label(egui::RichText::new("→").color(p.secondary));
+                ui.label(
+                    egui::RichText::new(
+                        board
+                            .as_ref()
+                            .map(|b| b.board_name().to_string())
+                            .unwrap_or("no board".into()),
+                    )
+                    .family(theme::semibold()),
+                );
+            });
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                let ready = !busy && has_board && has_file;
+                if ui
+                    .add_enabled(ready, theme::primary("Program Flash", &p))
+                    .on_hover_text(
+                        "Write the selected slot into the configuration flash (persistent)",
+                    )
+                    .clicked()
+                {
+                    self.start_flash_job(FlashJob::Program);
+                }
+                if ui
+                    .add_enabled(ready, theme::secondary("Program RAM"))
+                    .on_hover_text("Load the selected slot into the FPGA (volatile)")
+                    .clicked()
+                {
+                    self.start_program_ram();
+                }
+                if ui
+                    .add_enabled(ready, theme::secondary("Verify"))
+                    .on_hover_text("Compare the flash content with the selected slot")
+                    .clicked()
+                {
+                    self.start_flash_job(FlashJob::Verify);
+                }
+                if ui
+                    .add_enabled(!busy && has_board, theme::destructive("Erase", &p))
+                    .on_hover_text("Erase the whole configuration flash")
+                    .clicked()
+                {
+                    self.confirm_erase = true;
+                }
+                if busy && ui.add(theme::secondary("Cancel")).clicked() {
+                    self.cancel.store(true, Ordering::Relaxed);
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui
+                    .checkbox(
+                        &mut self.settings.verify_after_programming,
+                        "Verify after programming",
+                    )
+                    .changed()
+                {
+                    self.save_settings();
+                }
+                if self.settings.erase_whole_flash {
+                    theme::pill(ui, "Whole flash is erased before programming", p.orange);
+                }
+            });
+            ui.add_space(6.0);
+            self.ui_progress(ui, busy);
+        });
+    }
+
     fn ui_slots(&mut self, ui: &mut egui::Ui) {
-        ui.strong("File slots");
+        let p = theme::pal(ui);
+        theme::section(ui, "File slots");
         let board = self.selected_board();
         let mut browse: Option<usize> = None;
         let mut changed = false;
-        const BUTTONS_WIDTH: f32 = 170.0;
-        for i in 0..SLOT_COUNT {
-            let stripe = if i % 2 == 1 {
-                ui.visuals().faint_bg_color
-            } else {
-                egui::Color32::TRANSPARENT
-            };
-            let row = egui::Frame::new()
-                .fill(stripe)
-                .inner_margin(egui::Margin::symmetric(4, 3))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if ui
-                            .radio_value(&mut self.settings.selected_slot, i, format!("{}", i + 1))
-                            .changed()
-                        {
-                            changed = true;
-                        }
-                        let slot: &mut Slot = &mut self.settings.slots[i];
-                        if ui
-                            .add(
-                                egui::TextEdit::singleline(&mut slot.name)
-                                    .hint_text("name")
-                                    .desired_width(140.0),
-                            )
-                            .changed()
-                        {
-                            changed = true;
-                        }
-                        // File + details: takes all width except the buttons.
-                        let width = (ui.available_width() - BUTTONS_WIDTH).max(200.0);
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(width, 0.0),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                ui.set_width(width);
-                                if slot.path.is_empty() {
-                                    ui.weak("(empty – browse or drop a .bit / .bin file)");
-                                } else {
-                                    let file_name = Path::new(&slot.path)
-                                        .file_name()
-                                        .map(|n| n.to_string_lossy().to_string())
-                                        .unwrap_or_else(|| slot.path.clone());
-                                    ui.add(
-                                        egui::Label::new(egui::RichText::new(file_name).strong())
-                                            .truncate(),
-                                    )
-                                    .on_hover_text(&slot.path);
-                                    let info = &self.slot_info[i];
-                                    if let Some(e) = &info.error {
-                                        ui.colored_label(ui.visuals().error_fg_color, e);
-                                    } else {
-                                        // Build date first: it identifies the version.
-                                        ui.horizontal(|ui| {
-                                            match &info.build_time {
-                                                Some(t) => {
-                                                    ui.label(
-                                                        egui::RichText::new(format!("built {t}"))
-                                                            .monospace(),
-                                                    );
-                                                }
-                                                None => {
-                                                    ui.weak("build date unknown");
-                                                }
-                                            }
-                                            let running = board
-                                                .as_ref()
-                                                .and_then(|b| b.design)
-                                                .is_some_and(|d| {
-                                                    d.done && Some(d.usr_access) == info.usr_access
-                                                });
-                                            if running {
-                                                ui.colored_label(
-                                                    egui::Color32::from_rgb(80, 180, 90),
-                                                    "● running on the selected board",
-                                                );
-                                            }
-                                        });
-                                        let mut details = format_size(info.size);
-                                        if let Some(m) = info.modified {
-                                            details.push_str(&format!(" · {}", format_time(m)));
-                                        }
-                                        if let Some(h) = &info.header {
-                                            details.push_str(&format!(
-                                                " · {} · {}",
-                                                h.part,
-                                                h.design.split(';').next().unwrap_or("")
-                                            ));
-                                        }
-                                        ui.add(
-                                            egui::Label::new(egui::RichText::new(details).weak())
-                                                .truncate(),
-                                        );
-                                        if let (Some(h), Some(b)) =
-                                            (&info.header, board.as_ref().and_then(|b| b.board))
-                                            && normalize_part(&h.part) != normalize_part(b.fpga)
-                                        {
-                                            ui.colored_label(
-                                                ui.visuals().warn_fg_color,
-                                                format!(
-                                                    "Part {} does not match {} ({})",
-                                                    h.part, b.name, b.fpga
-                                                ),
-                                            );
-                                        }
-                                    }
-                                }
-                            },
+        const BUTTONS_WIDTH: f32 = 180.0;
+        theme::card(false, &p)
+            .inner_margin(egui::Margin::symmetric(6, 6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                for i in 0..SLOT_COUNT {
+                    if i > 0 {
+                        // Hairline separator, inset like a macOS grouped list.
+                        let r = ui.available_rect_before_wrap();
+                        ui.painter().hline(
+                            (r.left() + 44.0)..=(r.right() - 8.0),
+                            r.top() - 4.0,
+                            egui::Stroke::new(1.0, p.separator),
                         );
-                        if ui.button("Browse…").clicked() {
-                            browse = Some(i);
-                        }
-                        if ui
-                            .add_enabled(!slot.path.is_empty(), egui::Button::new("Clear"))
-                            .clicked()
-                        {
-                            *slot = Slot::default();
-                            changed = true;
-                        }
-                    });
-                });
-            self.slot_rects[i] = row.response.rect;
-        }
+                    }
+                    let selected = self.settings.selected_slot == i;
+                    let fill = if selected {
+                        p.accent.gamma_multiply(0.12)
+                    } else {
+                        egui::Color32::TRANSPARENT
+                    };
+                    let row = egui::Frame::new()
+                        .fill(fill)
+                        .corner_radius(egui::CornerRadius::same(8))
+                        .inner_margin(egui::Margin::symmetric(8, 6))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .radio_value(&mut self.settings.selected_slot, i, "")
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                                ui.label(
+                                    egui::RichText::new(format!("{}", i + 1))
+                                        .color(if selected { p.accent } else { p.secondary })
+                                        .family(theme::semibold()),
+                                );
+                                let slot: &mut Slot = &mut self.settings.slots[i];
+                                if ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut slot.name)
+                                            .hint_text("Name")
+                                            .desired_width(140.0),
+                                    )
+                                    .changed()
+                                {
+                                    changed = true;
+                                }
+                                let width = (ui.available_width() - BUTTONS_WIDTH).max(200.0);
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(width, 0.0),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        ui.set_width(width);
+                                        ui.spacing_mut().item_spacing.y = 2.0;
+                                        slot_details(
+                                            ui,
+                                            &p,
+                                            slot,
+                                            &self.slot_info[i],
+                                            board.as_ref(),
+                                        );
+                                    },
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .add_enabled(
+                                                !slot.path.is_empty(),
+                                                egui::Button::new("Clear")
+                                                    .corner_radius(egui::CornerRadius::same(8)),
+                                            )
+                                            .clicked()
+                                        {
+                                            *slot = Slot::default();
+                                            changed = true;
+                                        }
+                                        if ui
+                                            .add(
+                                                egui::Button::new("Browse…")
+                                                    .corner_radius(egui::CornerRadius::same(8)),
+                                            )
+                                            .clicked()
+                                        {
+                                            browse = Some(i);
+                                        }
+                                    },
+                                );
+                            });
+                        });
+                    self.slot_rects[i] = row.response.rect;
+                    // Click anywhere on the row selects the slot.
+                    if ui
+                        .interact(
+                            row.response.rect,
+                            ui.scope_id().with(("slot_row", i)),
+                            egui::Sense::click(),
+                        )
+                        .clicked()
+                        && self.settings.selected_slot != i
+                    {
+                        self.settings.selected_slot = i;
+                        changed = true;
+                    }
+                }
+            });
         if let Some(i) = browse {
             let mut dialog = rfd::FileDialog::new().add_filter("Bitstream", &["bit", "bin"]);
             if let Some(dir) = Path::new(&self.settings.slots[i].path).parent() {
@@ -658,183 +754,95 @@ impl LoaderApp {
         }
     }
 
-    fn ui_actions(&mut self, ui: &mut egui::Ui) {
-        let busy = self.busy.load(Ordering::Relaxed);
-        let has_board = self.selected_board().is_some();
-        let has_file = !self.settings.slots[self.settings.selected_slot]
-            .path
-            .is_empty();
-        ui.horizontal(|ui| {
-            let size = egui::vec2(130.0, 30.0);
-            if ui
-                .add_enabled(
-                    !busy && has_board && has_file,
-                    egui::Button::new("Program RAM").min_size(size),
-                )
-                .on_hover_text("Load the selected slot into the FPGA (volatile)")
-                .clicked()
-            {
-                self.start_program_ram();
-            }
-            if ui
-                .add_enabled(
-                    !busy && has_board && has_file,
-                    egui::Button::new("Program Flash").min_size(size),
-                )
-                .on_hover_text("Write the selected slot into the configuration flash (persistent)")
-                .clicked()
-            {
-                self.start_flash_job(FlashJob::Program);
-            }
-            if ui
-                .add_enabled(
-                    !busy && has_board && has_file,
-                    egui::Button::new("Verify").min_size(size),
-                )
-                .on_hover_text("Compare the flash content with the selected slot")
-                .clicked()
-            {
-                self.start_flash_job(FlashJob::Verify);
-            }
-            if ui
-                .add_enabled(
-                    !busy && has_board,
-                    egui::Button::new("Erase").min_size(size),
-                )
-                .on_hover_text("Erase the whole configuration flash")
-                .clicked()
-            {
-                self.confirm_erase = true;
-            }
-            if busy && ui.button("Cancel").clicked() {
-                self.cancel.store(true, Ordering::Relaxed);
-            }
-            if ui
-                .checkbox(
-                    &mut self.settings.verify_after_programming,
-                    "Verify after programming",
-                )
-                .changed()
-            {
-                self.save_settings();
-            }
-            if self.settings.erase_whole_flash {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    "⚠ Whole flash is erased before programming",
-                )
-                .on_hover_text("Settings → Erase whole flash before programming");
-            }
-        });
-        ui.add_space(6.0);
-        self.ui_progress(ui, busy);
-    }
-
-    /// Large progress "thermometer": phase steps, thick colored bar, percentage, time and ETA.
+    /// Progress "thermometer": phase steps, percentage / ETA, rounded bar and status line.
     fn ui_progress(&mut self, ui: &mut egui::Ui, busy: bool) {
-        const BAR_HEIGHT: f32 = 34.0;
-        let width = ui.available_width();
-        if let Some(p) = &self.progress {
-            // Phase steps: done ✔, current highlighted.
+        const BAR_HEIGHT: f32 = 14.0;
+        let p = theme::pal(ui);
+        let status = self.log.last().cloned().unwrap_or_default();
+        if let Some(prog) = &self.progress {
+            let color = phase_color(&prog.phase, &p);
             ui.horizontal(|ui| {
-                for done in &p.done_phases {
-                    ui.label(
-                        egui::RichText::new(format!("✔ {done}"))
-                            .color(egui::Color32::from_rgb(80, 180, 90)),
-                    );
-                    ui.weak("›");
+                for done in &prog.done_phases {
+                    ui.label(egui::RichText::new(format!("✔ {done}")).color(p.green));
+                    ui.label(egui::RichText::new("›").color(p.secondary));
                 }
                 ui.label(
-                    egui::RichText::new(&p.phase)
-                        .strong()
-                        .size(16.0)
-                        .color(phase_color(&p.phase)),
+                    egui::RichText::new(&prog.phase)
+                        .family(theme::semibold())
+                        .color(color),
                 );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let phase_elapsed = prog.phase_start.elapsed().as_secs_f32();
+                    let eta = if prog.fraction > 0.02 {
+                        let remaining = phase_elapsed / prog.fraction * (1.0 - prog.fraction);
+                        format!(" · {:.0} s left", remaining.ceil())
+                    } else {
+                        String::new()
+                    };
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{eta} · {:.0} s total",
+                            prog.job_start.elapsed().as_secs_f32()
+                        ))
+                        .color(p.secondary),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!("{:.0} %", prog.fraction * 100.0))
+                            .family(theme::semibold())
+                            .size(16.0),
+                    );
+                });
             });
-            let percent = p.fraction * 100.0;
-            let phase_elapsed = p.phase_start.elapsed().as_secs_f32();
-            let eta = if p.fraction > 0.02 {
-                let remaining = phase_elapsed / p.fraction * (1.0 - p.fraction);
-                format!(" · {:.0} s left", remaining.ceil())
-            } else {
-                String::new()
-            };
-            let text = egui::RichText::new(format!(
-                "{} {percent:.0} %{eta} · total {:.0} s",
-                p.phase,
-                p.job_start.elapsed().as_secs_f32()
-            ))
-            .size(16.0)
-            .strong()
-            .color(egui::Color32::WHITE);
-            ui.add(
-                egui::ProgressBar::new(p.fraction)
-                    .desired_width(width)
-                    .desired_height(BAR_HEIGHT)
-                    .fill(phase_color(&p.phase))
-                    .corner_radius(6.0)
-                    .text(text),
-            );
+            theme::progress_bar(ui, prog.fraction, color, BAR_HEIGHT);
+            ui.label(egui::RichText::new(status.trim()).color(p.secondary));
         } else if busy {
-            ui.label(egui::RichText::new(" ").size(16.0)); // keeps the height of the phase row
-            ui.add(
-                egui::ProgressBar::new(0.0)
-                    .desired_width(width)
-                    .desired_height(BAR_HEIGHT)
-                    .corner_radius(6.0)
-                    .animate(true)
-                    .text(egui::RichText::new("Working…").size(16.0).strong()),
-            );
+            ui.label(egui::RichText::new("Working…").family(theme::semibold()));
+            theme::progress_bar(ui, 0.0, p.accent, BAR_HEIGHT);
+            ui.label(egui::RichText::new(status.trim()).color(p.secondary));
         } else if let Some((ok, text, _)) = &self.last_result {
-            // Result of the last job stays visible until the next job starts.
-            ui.label(egui::RichText::new(" ").size(16.0)); // keeps the height of the phase row
-            let color = if *ok {
-                egui::Color32::from_rgb(46, 140, 70)
-            } else {
-                egui::Color32::from_rgb(180, 50, 50)
-            };
-            ui.add(
-                egui::ProgressBar::new(1.0)
-                    .desired_width(width)
-                    .desired_height(BAR_HEIGHT)
-                    .fill(color)
-                    .corner_radius(6.0)
-                    .text(
-                        egui::RichText::new(format!("{} {text}", if *ok { "✔" } else { "✘" }))
-                            .size(16.0)
-                            .strong()
-                            .color(egui::Color32::WHITE),
-                    ),
+            let color = if *ok { p.green } else { p.red };
+            ui.label(
+                egui::RichText::new(if *ok { "✔ Done" } else { "✘ Failed" })
+                    .family(theme::semibold())
+                    .color(color),
             );
+            theme::progress_bar(ui, 1.0, color, BAR_HEIGHT);
+            ui.label(egui::RichText::new(text).color(p.secondary));
         } else {
-            // Idle: empty bar so the layout does not jump.
-            ui.label(egui::RichText::new(" ").size(16.0)); // keeps the height of the phase row
-            ui.add(
-                egui::ProgressBar::new(0.0)
-                    .desired_width(width)
-                    .desired_height(BAR_HEIGHT)
-                    .corner_radius(6.0)
-                    .text(egui::RichText::new("Ready").size(16.0).strong()),
+            ui.label(egui::RichText::new("Ready").family(theme::semibold()));
+            theme::progress_bar(ui, 0.0, p.accent, BAR_HEIGHT);
+            ui.label(
+                egui::RichText::new("Select a board and a slot, then choose an action.")
+                    .color(p.secondary),
             );
         }
     }
 
     fn ui_log(&mut self, ui: &mut egui::Ui) {
+        let p = theme::pal(ui);
         ui.horizontal(|ui| {
-            ui.strong("Log");
-            if ui.small_button("Clear").clicked() {
-                self.log.clear();
-            }
-            if ui.small_button("Copy").clicked() {
-                ui.ctx().copy_text(self.log.join("\n"));
-            }
+            ui.label(egui::RichText::new("LOG").size(11.5).color(p.secondary));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.add(egui::Button::new("Copy").frame(false)).clicked() {
+                    ui.ctx().copy_text(self.log.join("\n"));
+                }
+                if ui.add(egui::Button::new("Clear").frame(false)).clicked() {
+                    self.log.clear();
+                }
+            });
         });
         egui::ScrollArea::vertical()
             .stick_to_bottom(true)
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
                 for line in &self.log {
-                    ui.monospace(line);
+                    ui.label(
+                        egui::RichText::new(line)
+                            .monospace()
+                            .size(12.0)
+                            .color(p.secondary),
+                    );
                 }
             });
     }
@@ -953,20 +961,42 @@ impl eframe::App for LoaderApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::Panel::top("top").show(ui, |ui| self.ui_top_bar(ui));
+        let p = theme::pal(ui);
+        egui::Panel::top("top")
+            .frame(
+                egui::Frame::new()
+                    .fill(p.window)
+                    .inner_margin(egui::Margin::symmetric(18, 10)),
+            )
+            .show(ui, |ui| self.ui_top_bar(ui));
         egui::Panel::bottom("log")
             .resizable(true)
-            .default_size(180.0)
+            .default_size(150.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.card)
+                    .stroke(egui::Stroke::new(1.0, p.separator))
+                    .inner_margin(egui::Margin::symmetric(18, 8)),
+            )
             .show(ui, |ui| self.ui_log(ui));
-        egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                self.ui_boards(ui);
-                ui.separator();
-                self.ui_slots(ui);
-                ui.separator();
-                self.ui_actions(ui);
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(p.window)
+                    .inner_margin(egui::Margin::symmetric(18, 6)),
+            )
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        self.ui_boards(ui);
+                        ui.add_space(8.0);
+                        self.ui_programming(ui);
+                        ui.add_space(8.0);
+                        self.ui_slots(ui);
+                        ui.add_space(12.0);
+                    });
             });
-        });
         let ctx = ui.ctx().clone();
         self.ui_windows(&ctx);
     }
@@ -1108,130 +1138,160 @@ fn board_card(
     b: &DetectedBoard,
     selected: bool,
 ) -> egui::Response {
+    let p = theme::pal(ui);
     let visuals = ui.visuals().clone();
-    let (fill, stroke) = if selected {
-        (
-            visuals.selection.bg_fill.gamma_multiply(0.35),
-            visuals.selection.stroke,
-        )
-    } else {
-        (
-            visuals.faint_bg_color,
-            visuals.widgets.noninteractive.bg_stroke,
-        )
-    };
-    let inner = egui::Frame::new()
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(6.0)
-        .inner_margin(egui::Margin::symmetric(10, 8))
-        .show(ui, |ui| {
-            // Cards are placed in a wrapping row; lay out the card content top-down.
-            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_min_width(300.0);
-                ui.horizontal(|ui| {
-                    ui.strong(b.board_name());
-                    if selected {
-                        ui.label(
-                            egui::RichText::new("● selected")
-                                .small()
-                                .color(visuals.selection.stroke.color),
-                        );
-                    }
-                    if b.in_use {
-                        ui.colored_label(visuals.warn_fg_color, "in use by another application");
-                    }
-                });
-                ui.add_space(2.0);
-                egui::Grid::new(("board_card", index))
-                    .num_columns(2)
-                    .spacing([12.0, 2.0])
-                    .show(ui, |ui| {
-                        let row = |ui: &mut egui::Ui, label: &str, value: &str| {
-                            ui.weak(label);
-                            ui.monospace(value);
-                            ui.end_row();
-                        };
-                        row(ui, "Manufacturer", b.manufacturer.as_deref().unwrap_or("–"));
-                        row(ui, "Product", &b.description);
-                        row(
-                            ui,
-                            "Serial number",
-                            if b.serial.is_empty() {
-                                "–"
-                            } else {
-                                &b.serial
-                            },
-                        );
-                        row(
-                            ui,
-                            "FPGA (expected)",
-                            b.board
-                                .map(|x| x.fpga)
-                                .unwrap_or("unknown (not in board table)"),
-                        );
-                        ui.weak("FPGA (detected)");
-                        match &b.jtag_idcode {
-                            None => {
-                                ui.weak(if b.in_use {
+    let inner = theme::card(selected, &p).show(ui, |ui| {
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_min_width(320.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(b.board_name())
+                        .size(16.0)
+                        .family(theme::semibold()),
+                );
+                if selected {
+                    theme::pill(ui, "Selected", p.accent);
+                }
+                if b.in_use {
+                    theme::pill(ui, "In use", p.orange);
+                }
+            });
+            ui.add_space(2.0);
+            egui::Grid::new(("board_card", index))
+                .num_columns(2)
+                .spacing([14.0, 3.0])
+                .show(ui, |ui| {
+                    let row = |ui: &mut egui::Ui, label: &str, value: &str| {
+                        ui.label(egui::RichText::new(label).color(p.secondary));
+                        ui.label(value);
+                        ui.end_row();
+                    };
+                    row(ui, "Manufacturer", b.manufacturer.as_deref().unwrap_or("–"));
+                    row(ui, "Product", &b.description);
+                    row(
+                        ui,
+                        "Serial number",
+                        if b.serial.is_empty() {
+                            "–"
+                        } else {
+                            &b.serial
+                        },
+                    );
+                    row(
+                        ui,
+                        "FPGA",
+                        b.board.map(|x| x.fpga).unwrap_or("unknown board"),
+                    );
+                    ui.label(egui::RichText::new("Detected").color(p.secondary));
+                    match &b.jtag_idcode {
+                        None => {
+                            ui.label(
+                                egui::RichText::new(if b.in_use {
                                     "not read (in use)"
                                 } else {
                                     "reading…"
-                                });
-                            }
-                            Some(Err(e)) => {
-                                ui.colored_label(
-                                    visuals.error_fg_color,
-                                    format!("JTAG error: {e}"),
-                                );
-                            }
-                            Some(Ok(id)) => {
-                                let text = format!("{} · IDCODE {id:08X}", xilinx::part_name(*id));
+                                })
+                                .color(p.secondary),
+                            );
+                        }
+                        Some(Err(e)) => {
+                            ui.colored_label(p.red, format!("JTAG error: {e}"));
+                        }
+                        Some(Ok(id)) => {
+                            ui.horizontal(|ui| {
+                                ui.label(format!("{} · {id:08X}", xilinx::part_name(*id)));
                                 match b.board {
                                     Some(expected)
                                         if xilinx::idcode_matches(*id, expected.idcode) =>
                                     {
-                                        ui.horizontal(|ui| {
-                                            ui.monospace(text);
-                                            ui.colored_label(
-                                                egui::Color32::from_rgb(80, 180, 90),
-                                                "✔ matches",
-                                            );
-                                        });
+                                        ui.label(egui::RichText::new("✔").color(p.green))
+                                            .on_hover_text("IDCODE matches the board");
                                     }
                                     Some(expected) => {
-                                        ui.horizontal(|ui| {
-                                            ui.monospace(text);
-                                            ui.colored_label(
-                                                visuals.error_fg_color,
-                                                format!(
-                                                    "✘ expected {}",
-                                                    xilinx::part_name(expected.idcode)
-                                                ),
-                                            );
-                                        });
+                                        ui.colored_label(
+                                            p.red,
+                                            format!(
+                                                "✘ expected {}",
+                                                xilinx::part_name(expected.idcode)
+                                            ),
+                                        );
                                     }
-                                    None => {
-                                        ui.monospace(text);
-                                    }
+                                    None => {}
                                 }
-                            }
+                            });
                         }
+                    }
+                    ui.end_row();
+                    if b.jtag_idcode.as_ref().is_some_and(|r| r.is_ok()) {
+                        ui.label(egui::RichText::new("Design").color(p.secondary));
+                        design_row(ui, b.design.as_ref(), &visuals);
                         ui.end_row();
-                        if b.jtag_idcode.as_ref().is_some_and(|r| r.is_ok()) {
-                            ui.weak("Design");
-                            design_row(ui, b.design.as_ref(), &visuals);
-                            ui.end_row();
-                        }
-                    });
-            });
+                    }
+                });
         });
+    });
     ui.interact(
         inner.response.rect,
         ui.scope_id().with(("board_card_click", index)),
         egui::Sense::click(),
     )
     .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// File name, build date and details of a slot.
+fn slot_details(
+    ui: &mut egui::Ui,
+    p: &theme::Palette,
+    slot: &Slot,
+    info: &SlotInfo,
+    board: Option<&DetectedBoard>,
+) {
+    if slot.path.is_empty() {
+        ui.label(
+            egui::RichText::new("Empty – browse or drop a .bit / .bin file").color(p.secondary),
+        );
+        return;
+    }
+    let file_name = Path::new(&slot.path)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| slot.path.clone());
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::Label::new(egui::RichText::new(file_name).family(theme::semibold())).truncate(),
+        )
+        .on_hover_text(&slot.path);
+        let running = board
+            .and_then(|b| b.design)
+            .is_some_and(|d| d.done && Some(d.usr_access) == info.usr_access);
+        if running {
+            theme::pill(ui, "Running", p.green);
+        }
+    });
+    if let Some(e) = &info.error {
+        ui.colored_label(p.red, e);
+        return;
+    }
+    let mut details = match &info.build_time {
+        Some(t) => format!("Built {t}"),
+        None => "Build date unknown".into(),
+    };
+    details.push_str(&format!(" · {}", format_size(info.size)));
+    if let Some(m) = info.modified {
+        details.push_str(&format!(" · {}", format_time(m)));
+    }
+    if let Some(h) = &info.header {
+        details.push_str(&format!(" · {}", h.part));
+    }
+    ui.add(egui::Label::new(egui::RichText::new(details).color(p.secondary)).truncate());
+    if let (Some(h), Some(b)) = (&info.header, board.and_then(|b| b.board))
+        && normalize_part(&h.part) != normalize_part(b.fpga)
+    {
+        ui.colored_label(
+            p.orange,
+            format!("Part {} does not match {} ({})", h.part, b.name, b.fpga),
+        );
+    }
 }
 
 /// "Design" row of a board card: build time (USR_ACCESS), USERCODE, boot status.

@@ -16,6 +16,7 @@ use eloader_ftdi::d2xx::D2xx;
 
 mod gui;
 mod settings;
+mod theme;
 
 const VERSION: &str = env!("ELOADER_VERSION");
 

@@ -13,6 +13,7 @@ applies only to code whose copyright is held by the eLeMeNt Loader authors.
 - **Alchitry Loader, au-bridge** – © 2019 Alchitry, MIT licence. Used as a reference for the JTAG flash bridge.
 - **Alchitry Labs V2 / Alchitry-Interface** – © Alchitry, GPL-3.0. Used as a reference for board data.
 - **mb-bridge / mbloader** – LMN128 adaptations of the Alchitry MIT sources for MB03+ Ultimate.
+- **Inter font** (`app/assets/fonts`) – © The Inter Project Authors, SIL Open Font License 1.1 (`Inter-LICENSE.txt`).
 - **FTDI D2XX** (`third_party/ftdi`) – © FTDI, FTDI Driver Licence Terms, redistributed unmodified.
 
 "Alchitry" is a trademark of its owner; this project is not affiliated with Alchitry.
