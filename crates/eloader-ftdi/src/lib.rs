@@ -39,6 +39,13 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+impl Error {
+    /// The USB connection broke during a transfer (D2XX FT_IO_ERROR).
+    pub fn is_usb_lost(&self) -> bool {
+        matches!(self, Error::D2xx { status, .. } if status.0 == 4)
+    }
+}
+
 /// FTDI channel of a multi-interface chip (FT2232H has A and B).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Channel {

@@ -238,7 +238,7 @@ pub fn open_jtag(board: &DetectedBoard, freq_hz: u32) -> Result<Jtag> {
         }
         Connection::Usb(device) => {
             let mut port = UsbPort::open(device, Channel::A)?;
-            port.set_latency_timer(2)?;
+            port.set_latency_timer(16)?;
             port.purge()?;
             Box::new(port)
         }

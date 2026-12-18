@@ -48,3 +48,10 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+impl Error {
+    /// The USB connection broke during a transfer; see [`ops`] for the automatic retry.
+    pub fn is_usb_lost(&self) -> bool {
+        matches!(self, Error::Ftdi(e) if e.is_usb_lost())
+    }
+}

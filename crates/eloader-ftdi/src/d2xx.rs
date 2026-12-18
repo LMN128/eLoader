@@ -34,6 +34,7 @@ const FT_OPEN_BY_LOCATION: u32 = 4;
 const FT_PURGE_RX: u32 = 1;
 const FT_PURGE_TX: u32 = 2;
 const FT_FLAGS_OPENED: u32 = 1;
+const FT_IO_ERROR: FtStatus = 4;
 
 /// D2XX status code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,6 +146,8 @@ pub struct D2xx {
     get_queue_status: FnGetQueueStatus,
     get_library_version: Option<FnGetLibraryVersion>,
     eeprom_read: Option<FnEepromRead>,
+    /// Windows only: forces the device to re-enumerate (a software replug).
+    cycle_port: Option<FnHandle>,
 }
 
 // The function pointers are plain C entry points; D2XX is thread safe per handle.
@@ -245,6 +248,7 @@ impl D2xx {
                 get_queue_status: sym(&lib, "FT_GetQueueStatus")?,
                 get_library_version: sym(&lib, "FT_GetLibraryVersion").ok(),
                 eeprom_read: sym(&lib, "FT_EEPROM_Read").ok(),
+                cycle_port: sym(&lib, "FT_CyclePort").ok(),
                 path,
                 _lib: lib,
             })
@@ -330,7 +334,11 @@ impl D2xx {
                 )
             })?;
         }
-        Ok(D2xxPort { lib: self, handle })
+        Ok(D2xxPort {
+            lib: self,
+            handle,
+            lost: false,
+        })
     }
 }
 
@@ -400,6 +408,8 @@ pub struct EepromStrings {
 pub struct D2xxPort {
     lib: &'static D2xx,
     handle: Handle,
+    /// FT_IO_ERROR was reported: the USB connection is broken.
+    lost: bool,
 }
 
 // A D2XX handle may be used from another thread as long as it is not shared.
@@ -419,7 +429,9 @@ impl D2xxPort {
         check("FT_SetTimeouts", unsafe {
             (l.set_timeouts)(self.handle, 5000, 5000)
         })?;
-        self.set_latency_timer(2)?;
+        // 16 ms like the FTDI default (and Alchitry Loader): every read is flushed with
+        // SEND_IMMEDIATE, so a shorter timer only adds USB traffic.
+        self.set_latency_timer(16)?;
         self.purge()?;
         Ok(())
     }
@@ -456,10 +468,28 @@ impl D2xxPort {
     }
 }
 
+impl D2xxPort {
+    /// Check a status; on FT_IO_ERROR remember that the USB connection is broken.
+    fn io(&mut self, call: &'static str, status: FtStatus) -> Result<()> {
+        if status == FT_IO_ERROR {
+            self.lost = true;
+        }
+        check(call, status)
+    }
+}
+
 impl Drop for D2xxPort {
     fn drop(&mut self) {
         unsafe {
-            (self.lib.set_bit_mode)(self.handle, 0, 0);
+            if self.lost {
+                // The driver blocks a channel after FT_IO_ERROR until the device is
+                // replugged; FT_CyclePort makes it re-enumerate without unplugging.
+                if let Some(cycle) = self.lib.cycle_port {
+                    cycle(self.handle);
+                }
+            } else {
+                (self.lib.set_bit_mode)(self.handle, 0, 0);
+            }
             (self.lib.close)(self.handle);
         }
     }
@@ -471,14 +501,15 @@ impl FtdiPort for D2xxPort {
         while offset < data.len() {
             let chunk = &data[offset..];
             let mut written = 0u32;
-            check("FT_Write", unsafe {
+            let status = unsafe {
                 (self.lib.write)(
                     self.handle,
                     chunk.as_ptr() as *mut c_void,
                     chunk.len() as u32,
                     &mut written,
                 )
-            })?;
+            };
+            self.io("FT_Write", status)?;
             if written == 0 {
                 return Err(Error::Other("FT_Write wrote 0 bytes".into()));
             }
@@ -495,14 +526,15 @@ impl FtdiPort for D2xxPort {
             if available > 0 {
                 let want = available.min(buf.len() - received);
                 let mut got = 0u32;
-                check("FT_Read", unsafe {
+                let status = unsafe {
                     (self.lib.read)(
                         self.handle,
                         buf[received..].as_mut_ptr() as *mut c_void,
                         want as u32,
                         &mut got,
                     )
-                })?;
+                };
+                self.io("FT_Read", status)?;
                 received += got as usize;
             } else if start.elapsed() > timeout {
                 return Err(Error::Timeout {
@@ -518,16 +550,14 @@ impl FtdiPort for D2xxPort {
 
     fn rx_available(&mut self) -> Result<usize> {
         let mut n = 0u32;
-        check("FT_GetQueueStatus", unsafe {
-            (self.lib.get_queue_status)(self.handle, &mut n)
-        })?;
+        let status = unsafe { (self.lib.get_queue_status)(self.handle, &mut n) };
+        self.io("FT_GetQueueStatus", status)?;
         Ok(n as usize)
     }
 
     fn purge(&mut self) -> Result<()> {
-        check("FT_Purge", unsafe {
-            (self.lib.purge)(self.handle, FT_PURGE_RX | FT_PURGE_TX)
-        })
+        let status = unsafe { (self.lib.purge)(self.handle, FT_PURGE_RX | FT_PURGE_TX) };
+        self.io("FT_Purge", status)
     }
 
     fn set_bit_mode(&mut self, mask: u8, mode: u8) -> Result<()> {

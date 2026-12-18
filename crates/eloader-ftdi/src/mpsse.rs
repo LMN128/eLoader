@@ -69,7 +69,8 @@ pub fn clock_divisor(freq_hz: u32) -> (u16, u32) {
 pub fn init_jtag(port: &mut dyn FtdiPort, freq_hz: u32) -> Result<u32> {
     port.set_bit_mode(0x00, 0x00)?; // reset
     port.set_bit_mode(0x00, 0x02)?; // MPSSE
-    std::thread::sleep(Duration::from_millis(50));
+    // Let the chip settle after the mode change (Alchitry Loader waits 100 ms too).
+    std::thread::sleep(Duration::from_millis(100));
     port.purge()?;
     sync(port)?;
 

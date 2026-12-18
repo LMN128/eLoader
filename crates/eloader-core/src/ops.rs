@@ -3,10 +3,12 @@
 //
 //! High level operations shared by the CLI and the GUI.
 
+use std::time::{Duration, Instant};
+
 use eloader_jtag::Jtag;
 
 use crate::bitfile::{Bitstream, normalize_part};
-use crate::detect::DetectedBoard;
+use crate::detect::{DetectedBoard, detect_boards};
 use crate::xilinx;
 use crate::{Error, Result};
 
@@ -69,7 +71,7 @@ pub fn check_bitstream_part(
 
 // ------------------------------------------------------------------ flash operations
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::detect::open_jtag;
 use crate::flash::{Bridge, FlashInfo, Phase};
@@ -81,6 +83,64 @@ pub struct Job<'a> {
     pub cancel: &'a AtomicBool,
     /// Upper limit of the JTAG clock (Hz), see [`crate::flash::DEFAULT_MAX_FREQ_HZ`].
     pub max_freq_hz: u32,
+}
+
+/// How many times an operation is started in total when the USB connection breaks.
+const USB_ATTEMPTS: usize = 3;
+/// How long to wait for a board to come back after a USB reset.
+const RECONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Run `f`; when the USB connection breaks (FT_IO_ERROR), wait until the board has
+/// re-enumerated (the D2XX port issues FT_CyclePort when it is closed) and start over.
+fn with_usb_recovery<T>(
+    board: &DetectedBoard,
+    job: &mut Job,
+    mut f: impl FnMut(&DetectedBoard, &mut Job) -> Result<T>,
+) -> Result<T> {
+    let mut current = board.clone();
+    let mut attempt = 1;
+    loop {
+        match f(&current, job) {
+            Err(e) if e.is_usb_lost() && attempt < USB_ATTEMPTS => {
+                (job.log)(format!(
+                    "USB connection lost ({e}), reconnecting the board..."
+                ));
+                current = wait_for_board(&current, job.cancel).map_err(|_| {
+                    Error::Other(format!(
+                        "{e}; the board did not reconnect - unplug and replug it"
+                    ))
+                })?;
+                attempt += 1;
+                (job.log)(format!(
+                    "Board reconnected, starting again (attempt {attempt}/{USB_ATTEMPTS})..."
+                ));
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Wait until a board with the same serial number and description is available again.
+fn wait_for_board(board: &DetectedBoard, cancel: &AtomicBool) -> Result<DetectedBoard> {
+    // Give the device time to drop off the bus before looking for it again.
+    std::thread::sleep(Duration::from_millis(1500));
+    let start = Instant::now();
+    while start.elapsed() < RECONNECT_TIMEOUT {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Error::Cancelled);
+        }
+        if let Ok(boards) = detect_boards(false)
+            && let Some(b) = boards.into_iter().find(|b| {
+                b.serial == board.serial && b.description == board.description && !b.in_use
+            })
+        {
+            // Let the driver finish setting up the re-enumerated device.
+            std::thread::sleep(Duration::from_millis(500));
+            return Ok(b);
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    Err(Error::Other("timeout".into()))
 }
 
 /// Open JTAG, check the IDCODE, load the bridge and identify the flash.
@@ -128,6 +188,17 @@ pub fn program_flash(
     options: FlashOptions,
     job: &mut Job,
 ) -> Result<()> {
+    with_usb_recovery(board, job, |b, job| {
+        program_flash_once(b, data, options, job)
+    })
+}
+
+fn program_flash_once(
+    board: &DetectedBoard,
+    data: &[u8],
+    options: FlashOptions,
+    job: &mut Job,
+) -> Result<()> {
     let (mut bridge, flash) = open_bridge(board, job)?;
     if data.len() > flash.size {
         return Err(Error::Other(format!(
@@ -156,6 +227,10 @@ pub fn program_flash(
 
 /// Compare the flash content with `data`.
 pub fn verify_flash(board: &DetectedBoard, data: &[u8], job: &mut Job) -> Result<()> {
+    with_usb_recovery(board, job, |b, job| verify_flash_once(b, data, job))
+}
+
+fn verify_flash_once(board: &DetectedBoard, data: &[u8], job: &mut Job) -> Result<()> {
     let (mut bridge, _) = open_bridge(board, job)?;
     (job.log)("Verifying...".into());
     let result = bridge.verify(data, &mut *job.progress, job.cancel);
@@ -167,6 +242,10 @@ pub fn verify_flash(board: &DetectedBoard, data: &[u8], job: &mut Job) -> Result
 
 /// Erase the whole flash.
 pub fn erase_flash(board: &DetectedBoard, job: &mut Job) -> Result<()> {
+    with_usb_recovery(board, job, erase_flash_once)
+}
+
+fn erase_flash_once(board: &DetectedBoard, job: &mut Job) -> Result<()> {
     let (mut bridge, flash) = open_bridge(board, job)?;
     bridge.unlock(&flash)?;
     (job.log)("Erasing the whole flash (may take a while)...".into());
@@ -179,6 +258,10 @@ pub fn erase_flash(board: &DetectedBoard, job: &mut Job) -> Result<()> {
 
 /// Read `len` bytes (or the whole flash when `None`).
 pub fn read_flash(board: &DetectedBoard, len: Option<usize>, job: &mut Job) -> Result<Vec<u8>> {
+    with_usb_recovery(board, job, |b, job| read_flash_once(b, len, job))
+}
+
+fn read_flash_once(board: &DetectedBoard, len: Option<usize>, job: &mut Job) -> Result<Vec<u8>> {
     let (mut bridge, flash) = open_bridge(board, job)?;
     let len = len.unwrap_or(flash.size).min(flash.size);
     (job.log)(format!("Reading {len} bytes..."));
