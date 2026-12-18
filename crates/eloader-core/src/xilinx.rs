@@ -159,6 +159,7 @@ pub fn reboot(jtag: &mut Jtag) -> Result<()> {
     jtag.reset()?;
     instruction(jtag, instr::JPROGRAM)?;
     jtag.reset()?;
+    jtag.flush()?;
     Ok(())
 }
 

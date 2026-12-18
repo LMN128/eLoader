@@ -16,6 +16,9 @@ const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_CHUNK: usize = 65536;
 /// Payload size per command when reading back (keeps the FTDI RX buffer from overflowing).
 const READ_CHUNK: usize = 4096;
+/// Commands that need no answer are collected and sent in USB transfers of about this size
+/// (instead of one transfer per command), see [`Jtag::flush`].
+const WRITE_BUFFER: usize = 64 * 1024;
 
 /// TAP controller states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,6 +142,8 @@ pub struct Jtag {
     port: Box<dyn FtdiPort>,
     state: State,
     freq_hz: u32,
+    /// MPSSE commands not sent yet.
+    pending: Vec<u8>,
 }
 
 impl Jtag {
@@ -149,6 +154,7 @@ impl Jtag {
             port,
             state: State::TestLogicReset,
             freq_hz: actual,
+            pending: Vec::with_capacity(WRITE_BUFFER + 16),
         };
         jtag.reset()?;
         Ok(jtag)
@@ -161,8 +167,45 @@ impl Jtag {
 
     /// Change the TCK frequency.
     pub fn set_frequency(&mut self, freq_hz: u32) -> Result<u32> {
+        self.flush()?;
         self.freq_hz = mpsse::set_clock(self.port.as_mut(), freq_hz)?;
         Ok(self.freq_hz)
+    }
+
+    /// Send all queued commands to the FTDI chip.
+    ///
+    /// Commands without a reply are buffered; the buffer is sent when it is full, before
+    /// every read and on drop. Call this before waiting for something a queued command
+    /// starts (the order of commands on the wire never changes).
+    pub fn flush(&mut self) -> Result<()> {
+        if !self.pending.is_empty() {
+            let result = self.port.write_all(&self.pending);
+            self.pending.clear();
+            result?;
+        }
+        Ok(())
+    }
+
+    /// Queue commands that need no answer.
+    fn send(&mut self, cmd: &[u8]) -> Result<()> {
+        if self.pending.len() + cmd.len() > WRITE_BUFFER {
+            self.flush()?;
+        }
+        if cmd.len() >= WRITE_BUFFER {
+            self.port.write_all(cmd)
+        } else {
+            self.pending.extend_from_slice(cmd);
+            Ok(())
+        }
+    }
+
+    /// Send queued commands plus `cmd` (which ends with SEND_IMMEDIATE) in one transfer.
+    fn send_for_read(&mut self, cmd: &[u8]) -> Result<()> {
+        if self.pending.len() + cmd.len() > WRITE_BUFFER {
+            self.flush()?;
+        }
+        self.pending.extend_from_slice(cmd);
+        self.flush()
     }
 
     /// Current TAP state.
@@ -192,14 +235,13 @@ impl Jtag {
         while bytes > 0 {
             let n = bytes.min(65536);
             let v = n - 1;
-            self.port
-                .write_all(&[op::CLOCK_BYTES, (v & 0xff) as u8, (v >> 8) as u8])?;
+            self.send(&[op::CLOCK_BYTES, (v & 0xff) as u8, (v >> 8) as u8])?;
             bytes -= n;
         }
         let rem = count % 8;
         if rem > 0 {
             // Clock the remaining cycles with TMS low.
-            self.port.write_all(&[op::TMS_OUT, (rem - 1) as u8, 0x00])?;
+            self.send(&[op::TMS_OUT, (rem - 1) as u8, 0x00])?;
         }
         Ok(())
     }
@@ -257,7 +299,7 @@ impl Jtag {
             cmd.extend_from_slice(&[op::TMS_OUT, (chunk.len() - 1) as u8, bits | 0x80]);
         }
         if !cmd.is_empty() {
-            self.port.write_all(&cmd)?;
+            self.send(&cmd)?;
         }
         Ok(())
     }
@@ -295,8 +337,10 @@ impl Jtag {
             cmd.extend_from_slice(&tdi[offset..offset + n]);
             if read {
                 cmd.push(op::SEND_IMMEDIATE);
+                self.send_for_read(&cmd)?;
+            } else {
+                self.send(&cmd)?;
             }
-            self.port.write_all(&cmd)?;
             if read {
                 self.port
                     .read_exact(&mut out[offset..offset + n], READ_TIMEOUT)?;
@@ -329,8 +373,10 @@ impl Jtag {
         if read {
             reads += 1;
             cmd.push(op::SEND_IMMEDIATE);
+            self.send_for_read(&cmd)?;
+        } else {
+            self.send(&cmd)?;
         }
-        self.port.write_all(&cmd)?;
 
         if read {
             let mut tail = [0u8; 2];
@@ -346,6 +392,12 @@ impl Jtag {
 
         self.state = self.state.next(true);
         Ok(out)
+    }
+}
+
+impl Drop for Jtag {
+    fn drop(&mut self) {
+        let _ = self.flush();
     }
 }
 
@@ -431,5 +483,60 @@ mod mock_tests {
         assert_eq!(&w[pos + 3..pos + 6], &[0xFF, 0xFF, 0xFF]);
         assert!(w.windows(2).any(|x| x == [op::BITS_IO, 0x06]));
         assert!(w.windows(3).any(|x| x == [op::TMS_IO, 0x00, 0x81]));
+    }
+
+    /// Port that counts write transfers.
+    struct CountingPort {
+        transfers: std::sync::Arc<std::sync::Mutex<Vec<usize>>>,
+    }
+
+    impl FtdiPort for CountingPort {
+        fn write_all(&mut self, data: &[u8]) -> Result<()> {
+            self.transfers.lock().unwrap().push(data.len());
+            Ok(())
+        }
+        fn read_exact(&mut self, buf: &mut [u8], _timeout: Duration) -> Result<()> {
+            // Answer the MPSSE sync during init; everything else reads zeros.
+            if buf.len() == 2 {
+                buf.copy_from_slice(&[0xFA, op::BAD_COMMAND]);
+            } else {
+                buf.fill(0);
+            }
+            Ok(())
+        }
+        fn rx_available(&mut self) -> Result<usize> {
+            Ok(0)
+        }
+        fn purge(&mut self) -> Result<()> {
+            Ok(())
+        }
+        fn set_bit_mode(&mut self, _mask: u8, _mode: u8) -> Result<()> {
+            Ok(())
+        }
+        fn set_latency_timer(&mut self, _ms: u8) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn writes_are_batched() {
+        let transfers = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let port = CountingPort {
+            transfers: transfers.clone(),
+        };
+        let mut jtag = Jtag::new(Box::new(port), 1_000_000).unwrap();
+        jtag.flush().unwrap();
+        let before = transfers.lock().unwrap().len();
+        // 100 small write-only shifts with idle clocks in between: nothing sent yet.
+        for _ in 0..100 {
+            jtag.shift_dr(64, &[0x55; 8], |_| {}).unwrap();
+            jtag.idle_clocks(1000).unwrap();
+        }
+        assert_eq!(transfers.lock().unwrap().len(), before);
+        // A read sends everything queued in one transfer, together with the read command.
+        jtag.shift_dr_read(8, &[0]).unwrap();
+        let t = transfers.lock().unwrap();
+        assert_eq!(t.len(), before + 1);
+        assert!(t[before] > 100 * 10);
     }
 }
