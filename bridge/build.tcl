@@ -7,6 +7,7 @@
 #   vivado -mode batch -source bridge/build.tcl -tclargs all
 #   vivado -mode batch -source bridge/build.tcl -tclargs a100t_484
 #   vivado -mode batch -source bridge/build.tcl -tclargs a100t_484 project   ;# also create an .xpr to inspect
+#   vivado -mode batch -source bridge/build.tcl -tclargs rcx                 ;# RetroCoreX (LED running light)
 #
 # Output: bridge/bin/<variant>.bin (raw bitstream, loaded by eloader over JTAG)
 #         bridge/build/<variant>/   (reports, generated XDC, .bit, optional project) – not tracked by git
@@ -24,6 +25,14 @@ set VARIANTS [dict create \
     a100t_484 xc7a100tfgg484-1 \
     a200t_484 xc7a200tfbg484-1 \
     s50_484   xc7s50fgga484-1  \
+    rcx       xc7a100tfgg484-1 \
+]
+
+# Board specific variants with a running light on the user LEDs during flash updates
+# (RTL define ELOADER_LEDS). variant -> package pins of led[0] .. led[7], active high.
+#   rcx: RetroCoreX 1.2, LED0..LED7 (KiCad nets LED0..LED7 at U2)
+set LED_PINS [dict create \
+    rcx {P20 U21 P19 R19 T20 W21 W22 N15} \
 ]
 
 # Bank 14 (configuration bank) I/O voltage on all supported boards.
@@ -63,7 +72,8 @@ proc work_root {} {
 }
 
 proc build_variant {name part make_project} {
-    global script_dir IO_STANDARD CONFIG_VOLTAGE PIN_FUNCS
+    global script_dir IO_STANDARD CONFIG_VOLTAGE PIN_FUNCS LED_PINS
+    set leds [expr {[dict exists $LED_PINS $name] ? [dict get $LED_PINS $name] : {}}]
     puts "=== eloader bridge: $name ($part) ==="
     set out_dir [file join $script_dir build $name]
     file delete -force $out_dir
@@ -80,7 +90,11 @@ proc build_variant {name part make_project} {
     # ---- synthesis (non-project flow, fresh in-memory project per variant)
     create_project -in_memory -part $part
     read_verilog [list $rtl]
-    synth_design -top eloader_bridge -part $part -flatten_hierarchy rebuilt
+    if {[llength $leds] > 0} {
+        synth_design -top eloader_bridge -part $part -flatten_hierarchy rebuilt -verilog_define ELOADER_LEDS
+    } else {
+        synth_design -top eloader_bridge -part $part -flatten_hierarchy rebuilt
+    }
 
     # ---- constraints, generated from the package pinout
     set xdc [file join $work pins.xdc]
@@ -89,6 +103,15 @@ proc build_variant {name part make_project} {
     foreach {port pattern} $PIN_FUNCS {
         set pin [find_pin $pattern]
         puts $f "set_property -dict {PACKAGE_PIN $pin IOSTANDARD $IO_STANDARD} \[get_ports $port\]"
+    }
+    set i 0
+    foreach pin $leds {
+        puts $f "set_property -dict {PACKAGE_PIN $pin IOSTANDARD $IO_STANDARD} \[get_ports {led\[$i\]}\]"
+        incr i
+    }
+    if {[llength $leds] > 0} {
+        puts $f "create_clock -name cfgmclk -period 15.000 \[get_pins -hierarchical -filter {NAME =~ *startup/CFGMCLK}\]"
+        puts $f "set_false_path -to \[get_ports {led\[*\]}\]"
     }
     puts $f "set_property CFGBVS VCCO \[current_design\]"
     puts $f "set_property CONFIG_VOLTAGE $CONFIG_VOLTAGE \[current_design\]"
@@ -130,6 +153,9 @@ proc build_variant {name part make_project} {
         add_files -norecurse [list [file join $script_dir rtl eloader_bridge.v]]
         add_files -fileset constrs_1 -norecurse [list [file join $out_dir pins.xdc]]
         set_property top eloader_bridge [current_fileset]
+        if {[llength $leds] > 0} {
+            set_property verilog_define ELOADER_LEDS [current_fileset]
+        }
         close_project
         puts "Project: [file join $prj_dir eloader_bridge_$name.xpr]"
     }

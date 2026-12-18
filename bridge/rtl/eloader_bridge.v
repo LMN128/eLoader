@@ -15,19 +15,29 @@
 //
 // No user clock and no board specific pins are needed: the flash is connected to
 // the dedicated configuration pins (FCS_B, D00..D03, CCLK) on every board.
+//
+// Optional (define ELOADER_LEDS, used by board specific variants such as "rcx"):
+// eight user LEDs show a running light ("Knight Rider" with a dimmed tail) while
+// the bridge is loaded, i.e. during flash programming, verify and erase. It is
+// clocked by the internal configuration oscillator (CFGMCLK, about 65 MHz).
 // See docs/BRIDGE.md.
 
 `timescale 1ns / 1ps
 `default_nettype none
 
 module eloader_bridge #(
-    parameter [7:0] PROTOCOL_VERSION = 8'd1
+    parameter [7:0] PROTOCOL_VERSION = 8'd1,
+    parameter integer LED_DIV_BITS = 23  // running light step = 2^LED_DIV_BITS CFGMCLK cycles
 ) (
     output wire spi_cs_n,    // FCS_B
     output wire spi_mosi,    // D00_MOSI
     input  wire spi_miso,    // D01_DIN
     output wire spi_wp_n,    // D02 (held high: WP# / IO2)
     output wire spi_hold_n   // D03 (held high: HOLD# / RESET# / IO3)
+`ifdef ELOADER_LEDS
+    ,
+    output wire [7:0] led    // user LEDs, active high
+`endif
 );
 
     localparam [31:0] ID_VALUE = {8'h45, 8'h4C, 8'h42, PROTOCOL_VERSION}; // "ELB" + version
@@ -62,12 +72,14 @@ module eloader_bridge #(
     // The flash clock pin (CCLK) is only reachable through STARTUPE2.
     // Note: the first 3 clock edges after start-up are swallowed while CCLK
     // switches to USRCCLKO; the loader sends a dummy transaction first.
+    wire cfgmclk;
+
     STARTUPE2 #(
         .PROG_USR("FALSE"),
         .SIM_CCLK_FREQ(0.0)
     ) startup (
         .CFGCLK(),
-        .CFGMCLK(),
+        .CFGMCLK(cfgmclk),
         .EOS(),
         .PREQ(),
         .CLK(1'b0),
@@ -112,6 +124,37 @@ module eloader_bridge #(
                 id_shift <= {tdi2, id_shift[31:1]};
         end
     end
+
+`ifdef ELOADER_LEDS
+    // ---------------------------------------------------------------- LEDs: running light
+    // 65 MHz / 2^23 = about 7.7 steps per second; 14 steps make one sweep there and back.
+    reg [LED_DIV_BITS-1:0] divider = {LED_DIV_BITS{1'b0}};
+    reg [3:0]  step     = 4'd0;   // 0..13
+    reg [2:0]  position = 3'd0;   // lit LED
+    reg [2:0]  previous = 3'd0;   // dimmed tail
+    reg [7:0]  pwm      = 8'd0;
+    wire [3:0] next_down = 4'd13 - step;  // used for steps 7..13
+
+    always @(posedge cfgmclk) begin
+        divider <= divider + 1'b1;
+        pwm     <= pwm + 8'd1;
+        if (&divider) begin
+            step     <= (step == 4'd13) ? 4'd0 : step + 4'd1;
+            previous <= position;
+            // Position for the next step: 0, 1, ... 7, 6, ... 1, 0, ...
+            position <= (step < 4'd7) ? step[2:0] + 3'd1 : next_down[2:0];
+        end
+    end
+
+    // Tail at 1/8 brightness.
+    wire tail_on = (pwm[7:5] == 3'd0);
+    genvar i;
+    generate
+        for (i = 0; i < 8; i = i + 1) begin : g_led
+            assign led[i] = (position == i) || (tail_on && previous == i && previous != position);
+        end
+    endgenerate
+`endif
 
 endmodule
 

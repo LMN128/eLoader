@@ -20,6 +20,10 @@ Source: `bridge/rtl/eloader_bridge.v` (one file for all FPGAs).
 - `D02` / `D03` (`WP#` / `HOLD#`) are driven high; the flash is used in single-bit SPI mode.
 - All flash knowledge (commands, unlocking, sizes) lives in the application, so new flash types need no new
   bitstream.
+- Optional running light (`ELOADER_LEDS`, board specific variants only): eight active-high user LEDs show a
+  "Knight Rider" light with a dimmed tail while the bridge is loaded, i.e. during flash programming, verify
+  and erase. It runs from the internal configuration oscillator (`STARTUPE2.CFGMCLK`, about 65 MHz, so about
+  8 steps per second). The LED pins are listed per variant in `build.tcl` (`LED_PINS`).
 
 This replaces the FIFO-based protocol of Alchitry's `au-bridge` (and the LMN128 `mb-bridge`), whose
 streaming write is faster but tied to one flash type and to a board clock.
@@ -31,9 +35,10 @@ streaming write is faster but tied to one flash type and to a board clock.
 | `a35t_256` | xc7a35tftg256-1 | Alchitry Au, Au V2 35T |
 | `a50t_256` | xc7a50tftg256-1 | Alchitry Au V2 50T |
 | `a100t_256` | xc7a100tftg256-1 | Alchitry Au+ |
-| `a100t_484` | xc7a100tfgg484-1 | Alchitry Pt V2 100T, RetroCoreX |
+| `a100t_484` | xc7a100tfgg484-1 | Alchitry Pt V2 100T |
 | `a200t_484` | xc7a200tfbg484-1 | Alchitry Pt V2 200T |
 | `s50_484` | xc7s50fgga484-1 | MB03+ Ultimate |
+| `rcx` | xc7a100tfgg484-1 | RetroCoreX (running light on LED0–LED7: P20 U21 P19 R19 T20 W21 W22 N15) |
 
 Speed grade -1 bitstreams also run on -2 parts. Bank 14 is assumed to be 3.3 V (`LVCMOS33`) on all boards.
 
@@ -45,6 +50,7 @@ Windows: run `bridge\build_all.bat` from a shell where `vivado` is on the PATH (
 ```
 vivado -mode batch -source bridge/build.tcl -tclargs all            # all variants
 vivado -mode batch -source bridge/build.tcl -tclargs s50_484        # one variant
+vivado -mode batch -source bridge/build.tcl -tclargs rcx            # RetroCoreX
 vivado -mode batch -source bridge/build.tcl -tclargs all project    # + .xpr projects for the GUI
 ```
 
