@@ -148,6 +148,8 @@ pub struct D2xx {
     eeprom_read: Option<FnEepromRead>,
     /// Windows only: forces the device to re-enumerate (a software replug).
     cycle_port: Option<FnHandle>,
+    /// Windows only: USB port reset of the device.
+    reset_port: Option<FnHandle>,
 }
 
 // The function pointers are plain C entry points; D2XX is thread safe per handle.
@@ -155,6 +157,14 @@ unsafe impl Send for D2xx {}
 unsafe impl Sync for D2xx {}
 
 static D2XX: OnceLock<std::result::Result<D2xx, String>> = OnceLock::new();
+
+/// What the last USB recovery (FT_ResetPort / FT_CyclePort) reported.
+static RECOVERY_NOTES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Take the notes of the USB recovery done when a broken port was closed.
+pub fn take_recovery_notes() -> Vec<String> {
+    std::mem::take(&mut *RECOVERY_NOTES.lock().unwrap())
+}
 
 fn check(call: &'static str, status: FtStatus) -> Result<()> {
     if status == 0 {
@@ -249,6 +259,7 @@ impl D2xx {
                 get_library_version: sym(&lib, "FT_GetLibraryVersion").ok(),
                 eeprom_read: sym(&lib, "FT_EEPROM_Read").ok(),
                 cycle_port: sym(&lib, "FT_CyclePort").ok(),
+                reset_port: sym(&lib, "FT_ResetPort").ok(),
                 path,
                 _lib: lib,
             })
@@ -483,10 +494,17 @@ impl Drop for D2xxPort {
         unsafe {
             if self.lost {
                 // The driver blocks a channel after FT_IO_ERROR until the device is
-                // replugged; FT_CyclePort makes it re-enumerate without unplugging.
-                if let Some(cycle) = self.lib.cycle_port {
-                    cycle(self.handle);
+                // replugged: reset the USB port, then make the device re-enumerate.
+                let mut notes = Vec::new();
+                match self.lib.reset_port {
+                    Some(f) => notes.push(format!("FT_ResetPort: {}", Status(f(self.handle)))),
+                    None => notes.push("FT_ResetPort not available".into()),
                 }
+                match self.lib.cycle_port {
+                    Some(f) => notes.push(format!("FT_CyclePort: {}", Status(f(self.handle)))),
+                    None => notes.push("FT_CyclePort not available".into()),
+                }
+                RECOVERY_NOTES.lock().unwrap().extend(notes);
             } else {
                 (self.lib.set_bit_mode)(self.handle, 0, 0);
             }

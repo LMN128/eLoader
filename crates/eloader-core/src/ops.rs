@@ -105,11 +105,18 @@ fn with_usb_recovery<T>(
                 (job.log)(format!(
                     "USB connection lost ({e}), reconnecting the board..."
                 ));
-                current = wait_for_board(&current, job.cancel).map_err(|_| {
-                    Error::Other(format!(
-                        "{e}; the board did not reconnect - unplug and replug it"
-                    ))
-                })?;
+                for note in eloader_ftdi::d2xx::take_recovery_notes() {
+                    (job.log)(format!("  {note}"));
+                }
+                current = match wait_for_board(&current, job) {
+                    Ok(b) => b,
+                    Err(Error::Cancelled) => return Err(Error::Cancelled),
+                    Err(_) => {
+                        return Err(Error::Other(format!(
+                            "{e}; the board did not reconnect - unplug and replug it"
+                        )));
+                    }
+                };
                 attempt += 1;
                 (job.log)(format!(
                     "Board reconnected, starting again (attempt {attempt}/{USB_ATTEMPTS})..."
@@ -120,23 +127,56 @@ fn with_usb_recovery<T>(
     }
 }
 
-/// Wait until a board with the same serial number and description is available again.
-fn wait_for_board(board: &DetectedBoard, cancel: &AtomicBool) -> Result<DetectedBoard> {
+/// Wait until a board with the same serial number and description can be opened again.
+/// Every state change is logged, so a failed recovery shows what the driver reported.
+fn wait_for_board(board: &DetectedBoard, job: &mut Job) -> Result<DetectedBoard> {
     // Give the device time to drop off the bus before looking for it again.
-    std::thread::sleep(Duration::from_millis(1500));
+    const SETTLE: Duration = Duration::from_millis(1500);
+    std::thread::sleep(SETTLE);
     let start = Instant::now();
+    let mut last_state = String::new();
+    let mut note = |job: &mut Job, state: String| {
+        if state != last_state {
+            (job.log)(format!(
+                "  {:.1} s: {state}",
+                (start.elapsed() + SETTLE).as_secs_f64()
+            ));
+            last_state = state;
+        }
+    };
     while start.elapsed() < RECONNECT_TIMEOUT {
-        if cancel.load(Ordering::Relaxed) {
+        if job.cancel.load(Ordering::Relaxed) {
             return Err(Error::Cancelled);
         }
-        if let Ok(boards) = detect_boards(false)
-            && let Some(b) = boards.into_iter().find(|b| {
-                b.serial == board.serial && b.description == board.description && !b.in_use
-            })
-        {
-            // Let the driver finish setting up the re-enumerated device.
-            std::thread::sleep(Duration::from_millis(500));
-            return Ok(b);
+        let found = match detect_boards(false) {
+            Err(e) => {
+                note(job, format!("device list failed: {e}"));
+                None
+            }
+            Ok(boards) => boards
+                .into_iter()
+                .find(|b| b.serial == board.serial && b.description == board.description),
+        };
+        match found {
+            None => note(job, "board not on the USB bus".into()),
+            Some(b) => {
+                let presence = if b.in_use {
+                    "board present, still marked as open"
+                } else {
+                    "board present"
+                };
+                // A stale "open" flag is ignored after a few seconds: try to open it anyway.
+                if !b.in_use || start.elapsed() > Duration::from_secs(5) {
+                    // Let the driver finish setting up the re-enumerated device.
+                    std::thread::sleep(Duration::from_millis(500));
+                    match open_jtag(&b, 1_000_000) {
+                        Ok(_) => return Ok(b),
+                        Err(e) => note(job, format!("{presence}, cannot open it: {e}")),
+                    }
+                } else {
+                    note(job, presence.into());
+                }
+            }
         }
         std::thread::sleep(Duration::from_millis(300));
     }
