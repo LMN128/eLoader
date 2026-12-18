@@ -42,6 +42,8 @@ const BRIDGES: &[(&str, &[u8])] = &[
 const BRIDGE_ID_MAGIC: u32 = 0x454C_4200;
 const BRIDGE_PROTOCOL: u8 = 1;
 
+/// Default upper limit of the JTAG clock for flash operations.
+pub const DEFAULT_MAX_FREQ_HZ: u32 = 30_000_000;
 /// JTAG clock for bridge loading (RAM programming).
 pub const BRIDGE_LOAD_FREQ_HZ: u32 = 30_000_000;
 /// SPI clock for transactions that read MISO (TDO round trip limits the speed).
@@ -165,6 +167,10 @@ fn flash_size(id: [u8; 3]) -> Option<usize> {
 pub struct Bridge {
     jtag: Jtag,
     read_offset: usize,
+    /// SPI clock for write-only transactions.
+    write_hz: u32,
+    /// SPI clock for transactions that read MISO.
+    read_hz: u32,
 }
 
 /// Build the time-ordered TDI bytes for MOSI bytes (sent MSB first) plus `extra` bits of 1s.
@@ -188,7 +194,14 @@ fn miso_bytes(tdo: &[u8], start: usize, count: usize) -> Vec<u8> {
 
 impl Bridge {
     /// Load the bridge for `board` and check its ID register.
-    pub fn open(board: &DetectedBoard, mut jtag: Jtag, progress: Progress) -> Result<Bridge> {
+    /// `max_hz` caps every JTAG clock used (bridge load, SPI reads and writes).
+    pub fn open(
+        board: &DetectedBoard,
+        mut jtag: Jtag,
+        max_hz: u32,
+        progress: Progress,
+    ) -> Result<Bridge> {
+        let max_hz = max_hz.max(1_000_000);
         let Some(info) = board.board else {
             return Err(Error::Other(
                 "flash programming needs a known board type".into(),
@@ -200,11 +213,11 @@ impl Bridge {
             .map(|(_, data)| *data)
             .ok_or_else(|| Error::Other(format!("no bridge bitstream '{}'", info.bridge)))?;
 
-        jtag.set_frequency(BRIDGE_LOAD_FREQ_HZ)?;
+        jtag.set_frequency(BRIDGE_LOAD_FREQ_HZ.min(max_hz))?;
         let total = image.len();
         xilinx::program_ram(&mut jtag, image, |n| progress(Phase::Bridge, n, total))?;
 
-        jtag.set_frequency(SPI_READ_FREQ_HZ)?;
+        jtag.set_frequency(SPI_READ_FREQ_HZ.min(max_hz))?;
         jtag.shift_ir(xilinx::IR_LEN, &[instr::USER2])?;
         let id = jtag.shift_dr_read(32, &[0; 4])?;
         let id = u32::from_le_bytes([id[0], id[1], id[2], id[3]]);
@@ -222,6 +235,8 @@ impl Bridge {
         let mut bridge = Bridge {
             jtag,
             read_offset: 1,
+            write_hz: SPI_WRITE_FREQ_HZ.min(max_hz),
+            read_hz: SPI_READ_FREQ_HZ.min(max_hz),
         };
         // STARTUPE2 swallows the first clock edges: send dummy transactions first.
         bridge.write(&[cmd::NOP])?;
@@ -238,7 +253,7 @@ impl Bridge {
 
     /// One SPI transaction without reading (queued, no USB round trip).
     fn write(&mut self, bytes: &[u8]) -> Result<()> {
-        self.set_clock(SPI_WRITE_FREQ_HZ)?;
+        self.set_clock(self.write_hz)?;
         let (bits, tdi) = mosi_bits(bytes, 0);
         self.jtag.shift_dr(bits, &tdi, |_| {})?;
         Ok(())
@@ -254,7 +269,7 @@ impl Bridge {
 
     /// One SPI transaction: send `bytes`, then clock `read_len` bytes in.
     fn transfer(&mut self, bytes: &[u8], read_len: usize) -> Result<Vec<u8>> {
-        self.set_clock(SPI_READ_FREQ_HZ)?;
+        self.set_clock(self.read_hz)?;
         let mut out = bytes.to_vec();
         out.resize(bytes.len() + read_len, 0xFF);
         let (bits, tdi) = mosi_bits(&out, self.read_offset);

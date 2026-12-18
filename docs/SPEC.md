@@ -150,6 +150,7 @@ Common options:
   -d, --device <index|SN>   select a board when several are connected (default 0)
       --backend <d2xx|usb>
       --freq <Hz>           JTAG clock (default depends on the operation)
+      --speed <MHz>         max JTAG clock for flash commands, 1-30 (default 30; GUI: Settings)
       --json                machine-readable output
       --force               ignore a part mismatch in the .bit header (the IDCODE is always checked)
   -v, --verbose / -q, --quiet

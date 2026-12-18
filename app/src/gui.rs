@@ -458,6 +458,7 @@ impl LoaderApp {
             verify: self.settings.verify_after_programming,
             erase_all: self.settings.erase_whole_flash,
         };
+        let max_hz = self.settings.flash_speed_mhz.clamp(1, 30) * 1_000_000;
         self.busy.store(true, Ordering::Relaxed);
         self.last_result = None;
         self.progress = None;
@@ -465,8 +466,8 @@ impl LoaderApp {
         let tx = self.tx.clone();
         let cancel = self.cancel.clone();
         std::thread::spawn(move || {
-            let result =
-                flash_job(kind, &board, &slot, options, &tx, &cancel).map_err(|e| format!("{e:#}"));
+            let result = flash_job(kind, &board, &slot, options, max_hz, &tx, &cancel)
+                .map_err(|e| format!("{e:#}"));
             let _ = tx.send(Msg::Finished(result));
         });
     }
@@ -870,6 +871,22 @@ impl LoaderApp {
                      WARNING: also erases any data stored after the bitstream.",
                     )
                     .changed();
+                ui.horizontal(|ui| {
+                    ui.label("Flash JTAG speed").on_hover_text(
+                        "Upper limit of the JTAG clock for flash programming,\n\
+                             verify and erase. Use a lower speed if programming\n\
+                             fails with USB errors (FT_IO_ERROR).",
+                    );
+                    for mhz in [30u32, 15, 10] {
+                        changed |= ui
+                            .selectable_value(
+                                &mut self.settings.flash_speed_mhz,
+                                mhz,
+                                format!("{mhz} MHz"),
+                            )
+                            .changed();
+                    }
+                });
                 changed |= ui
                     .add(
                         egui::Slider::new(&mut self.settings.ui_scale, 0.75..=2.0)
@@ -1023,6 +1040,7 @@ fn flash_job(
     board: &DetectedBoard,
     slot: &Slot,
     options: ops::FlashOptions,
+    max_hz: u32,
     tx: &Sender<Msg>,
     cancel: &AtomicBool,
 ) -> anyhow::Result<String> {
@@ -1047,6 +1065,7 @@ fn flash_job(
         log: &mut log,
         progress: &mut progress,
         cancel,
+        max_freq_hz: max_hz,
     };
     let what = match kind {
         FlashJob::Program | FlashJob::Verify => {

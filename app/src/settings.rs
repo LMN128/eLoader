@@ -38,6 +38,8 @@ pub struct Settings {
     pub verify_after_programming: bool,
     /// Chip Erase before Program Flash (destroys data stored after the bitstream).
     pub erase_whole_flash: bool,
+    /// Maximum JTAG clock for flash operations in MHz (30, 15 or 10).
+    pub flash_speed_mhz: u32,
     /// Key (serial|description) of the last selected board.
     pub last_board_serial: String,
     /// Last window geometry (when not maximized).
@@ -54,6 +56,7 @@ impl Default for Settings {
             ui_scale: 1.0,
             verify_after_programming: true,
             erase_whole_flash: false,
+            flash_speed_mhz: 30,
             last_board_serial: String::new(),
             window: None,
             window_maximized: false,

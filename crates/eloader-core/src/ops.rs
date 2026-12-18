@@ -79,6 +79,8 @@ pub struct Job<'a> {
     pub log: &'a mut dyn FnMut(String),
     pub progress: &'a mut dyn FnMut(Phase, usize, usize),
     pub cancel: &'a AtomicBool,
+    /// Upper limit of the JTAG clock (Hz), see [`crate::flash::DEFAULT_MAX_FREQ_HZ`].
+    pub max_freq_hz: u32,
 }
 
 /// Open JTAG, check the IDCODE, load the bridge and identify the flash.
@@ -89,8 +91,11 @@ fn open_bridge(board: &DetectedBoard, job: &mut Job) -> Result<(Bridge, FlashInf
         "IDCODE {:08X} ({})",
         identity.idcode, identity.part
     ));
-    (job.log)("Loading flash bridge...".into());
-    let mut bridge = Bridge::open(board, jtag, &mut *job.progress)?;
+    (job.log)(format!(
+        "Loading flash bridge (JTAG up to {} MHz)...",
+        job.max_freq_hz as f64 / 1e6
+    ));
+    let mut bridge = Bridge::open(board, jtag, job.max_freq_hz, &mut *job.progress)?;
     let flash = bridge.identify()?;
     (job.log)(format!("Flash: {}", flash.describe()));
     Ok((bridge, flash))

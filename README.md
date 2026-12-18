@@ -41,6 +41,9 @@ Ready-to-run packages for all platforms are on the [Releases](https://github.com
 
 The USB access method can be changed with `--backend d2xx|usb` (or `ELOADER_BACKEND`).
 
+If flash programming fails with USB errors (`FT_IO_ERROR`), lower the JTAG clock: in the GUI under
+**Settings → Flash JTAG speed**, on the command line with `--speed 15` (MHz, default 30).
+
 **Linux** – allow access to the boards once (then replug the board):
 
 ```

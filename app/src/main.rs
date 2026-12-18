@@ -20,6 +20,10 @@ mod theme;
 
 const VERSION: &str = env!("ELOADER_VERSION");
 
+/// JTAG clock limit for flash commands (`--speed`).
+static FLASH_MAX_HZ: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(eloader_core::flash::DEFAULT_MAX_FREQ_HZ);
+
 /// eLeMeNt Loader - load bitstreams into eLeMeNt and Alchitry boards.
 #[derive(Parser)]
 #[command(name = "eloader", version = VERSION, about, long_about = None)]
@@ -27,6 +31,10 @@ struct Cli {
     /// USB access method: d2xx (FTDI driver, default on Windows) or usb (direct, default on Linux / macOS).
     #[arg(long, global = true, value_parser = ["d2xx", "usb"])]
     backend: Option<String>,
+    /// Maximum JTAG clock in MHz for flash commands (flash, verify, erase, read).
+    /// Lower it if programming fails with USB errors.
+    #[arg(long, global = true, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=30))]
+    speed: u32,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -119,6 +127,7 @@ mod exit {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    FLASH_MAX_HZ.store(cli.speed * 1_000_000, std::sync::atomic::Ordering::Relaxed);
     match cli.backend.as_deref() {
         Some("d2xx") => eloader_core::Backend::set(eloader_core::Backend::D2xx),
         Some("usb") => eloader_core::Backend::set(eloader_core::Backend::Usb),
@@ -434,6 +443,7 @@ fn run_job<T>(f: impl FnOnce(&mut ops::Job) -> eloader_core::Result<T>) -> Resul
             log: &mut log,
             progress: &mut progress,
             cancel: &cancel,
+            max_freq_hz: FLASH_MAX_HZ.load(std::sync::atomic::Ordering::Relaxed),
         };
         f(&mut job)
     };
