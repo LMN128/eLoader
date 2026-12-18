@@ -52,7 +52,7 @@ streaming write is faster but tied to one flash type and to a board clock.
 
 Speed grade -1 bitstreams also run on -2 parts. Bank 14 is assumed to be 3.3 V (`LVCMOS33`) on all boards.
 
-## Building (Vivado 2026.1)
+## Building (Vivado 2026.1 or newer)
 
 Windows: run `bridge\build_all.bat` from a shell where `vivado` is on the PATH (e.g. after
 `settings64.bat`). Or directly:

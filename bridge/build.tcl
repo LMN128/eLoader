@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (c) 2026 Jan Kucera / LMN128
 #
-# Builds the eLeMeNt Loader bridge bitstreams (Vivado 2026.1, batch mode).
+# Builds the eLeMeNt Loader bridge bitstreams (Vivado 2026.1 or newer, batch mode).
 #
 # Usage (from any directory):
 #   vivado -mode batch -source bridge/build.tcl -tclargs all
