@@ -144,6 +144,8 @@ pub struct Jtag {
     freq_hz: u32,
     /// MPSSE commands not sent yet.
     pending: Vec<u8>,
+    /// Lengths (bits) of queued DR scans whose TDO has not been read yet.
+    deferred: Vec<usize>,
 }
 
 impl Jtag {
@@ -155,6 +157,7 @@ impl Jtag {
             state: State::TestLogicReset,
             freq_hz: actual,
             pending: Vec::with_capacity(WRITE_BUFFER + 16),
+            deferred: Vec::new(),
         };
         jtag.reset()?;
         Ok(jtag)
@@ -274,6 +277,67 @@ impl Jtag {
         let out = self.shift(bits, tdi, true, |_| {})?;
         self.goto(State::RunTestIdle)?;
         Ok(out)
+    }
+
+    /// Queue a DR scan whose TDO is read later by [`Jtag::take_reads`].
+    ///
+    /// Many short scans can be queued and their results fetched in one USB round trip.
+    /// Scans are limited to 64 KB; keep the total of queued TDO bytes moderate (a few KB).
+    pub fn queue_dr_read(&mut self, bits: usize, tdi: &[u8]) -> Result<()> {
+        assert!(bits > 1 && tdi.len() * 8 >= bits, "tdi too short");
+        let full_bytes = (bits - 1) / 8;
+        let rem_bits = (bits - 1) % 8;
+        assert!(full_bytes <= MAX_CHUNK, "scan too long");
+        self.goto(State::ShiftDr)?;
+        let mut cmd = Vec::with_capacity(full_bytes + 12);
+        if full_bytes > 0 {
+            let v = full_bytes - 1;
+            cmd.extend_from_slice(&[op::BYTES_IO, (v & 0xff) as u8, (v >> 8) as u8]);
+            cmd.extend_from_slice(&tdi[..full_bytes]);
+        }
+        if rem_bits > 0 {
+            cmd.extend_from_slice(&[op::BITS_IO, (rem_bits - 1) as u8, tdi[full_bytes]]);
+        }
+        let last_index = bits - 1;
+        let last_bit = (tdi[last_index / 8] >> (last_index % 8)) & 1;
+        cmd.extend_from_slice(&[op::TMS_IO, 0x00, 0x01 | (last_bit << 7)]);
+        self.send(&cmd)?;
+        self.state = self.state.next(true);
+        self.deferred.push(bits);
+        self.goto(State::RunTestIdle)
+    }
+
+    /// Read the TDO of all scans queued with [`Jtag::queue_dr_read`], in order.
+    pub fn take_reads(&mut self) -> Result<Vec<Vec<u8>>> {
+        let scans = std::mem::take(&mut self.deferred);
+        if scans.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.send_for_read(&[op::SEND_IMMEDIATE])?;
+        let raw_len: usize = scans
+            .iter()
+            .map(|&bits| (bits - 1) / 8 + usize::from((bits - 1) % 8 > 0) + 1)
+            .sum();
+        let mut raw = vec![0u8; raw_len];
+        self.port.read_exact(&mut raw, READ_TIMEOUT)?;
+        let mut pos = 0;
+        let mut results = Vec::with_capacity(scans.len());
+        for bits in scans {
+            let full_bytes = (bits - 1) / 8;
+            let rem_bits = (bits - 1) % 8;
+            let mut out = vec![0u8; bits.div_ceil(8)];
+            out[..full_bytes].copy_from_slice(&raw[pos..pos + full_bytes]);
+            pos += full_bytes;
+            if rem_bits > 0 {
+                out[full_bytes] = raw[pos] >> (8 - rem_bits);
+                pos += 1;
+            }
+            let last_index = bits - 1;
+            out[last_index / 8] |= ((raw[pos] >> 7) & 1) << (last_index % 8);
+            pos += 1;
+            results.push(out);
+        }
+        Ok(results)
     }
 
     /// Read the 32-bit IDCODE of the first device in the chain (selected by Test-Logic-Reset).
@@ -483,6 +547,46 @@ mod mock_tests {
         assert_eq!(&w[pos + 3..pos + 6], &[0xFF, 0xFF, 0xFF]);
         assert!(w.windows(2).any(|x| x == [op::BITS_IO, 0x06]));
         assert!(w.windows(3).any(|x| x == [op::TMS_IO, 0x00, 0x81]));
+    }
+
+    #[test]
+    fn queued_reads() {
+        // Two 32-bit scans returning 0x13631093 and 0x80000001.
+        let reads = VecDeque::from(vec![
+            0xFA,
+            0xAA, // MPSSE sync
+            0x93,
+            0x10,
+            0x63,
+            0x13 << 1,
+            0x00, // scan 1
+            0x01,
+            0x00,
+            0x00,
+            0x00,
+            0x80, // scan 2: bits 0..30, then bit 31 = 1
+        ]);
+        let written = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let port = MockPort {
+            written: written.clone(),
+            reads,
+        };
+        let mut jtag = Jtag::new(Box::new(port), 1_000_000).unwrap();
+        jtag.goto(State::RunTestIdle).unwrap();
+        jtag.queue_dr_read(32, &[0; 4]).unwrap();
+        jtag.idle_clocks(16).unwrap();
+        jtag.queue_dr_read(32, &[0; 4]).unwrap();
+        assert_eq!(jtag.state(), State::RunTestIdle);
+        let r = jtag.take_reads().unwrap();
+        assert_eq!(r.len(), 2);
+        assert_eq!(
+            u32::from_le_bytes(r[0][..4].try_into().unwrap()),
+            0x1363_1093
+        );
+        assert_eq!(
+            u32::from_le_bytes(r[1][..4].try_into().unwrap()),
+            0x8000_0001
+        );
     }
 
     /// Port that counts write transfers.

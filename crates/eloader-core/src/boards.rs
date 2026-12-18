@@ -20,6 +20,11 @@ pub struct Board {
     pub idcode: u32,
     /// Bridge bitstream identifier (see docs/SPEC.md, chapter 5).
     pub bridge: &'static str,
+    /// Bridge used when `bridge` has not been built yet (flash programming still works,
+    /// board specific extras such as the second flash do not).
+    pub bridge_fallback: Option<&'static str>,
+    /// Parallel NOR flash reachable through the bridge (USER3), see [`crate::nor`].
+    pub nor_flash: bool,
 }
 
 /// All supported boards.
@@ -33,6 +38,8 @@ pub static BOARDS: &[Board] = &[
         fpga: "xc7a35tftg256-1",
         idcode: 0x0362_D093,
         bridge: "a35t_256",
+        bridge_fallback: None,
+        nor_flash: false,
     },
     Board {
         id: "au-plus",
@@ -41,6 +48,8 @@ pub static BOARDS: &[Board] = &[
         fpga: "xc7a100tftg256-1",
         idcode: 0x1363_1093,
         bridge: "a100t_256",
+        bridge_fallback: None,
+        nor_flash: false,
     },
     Board {
         id: "au-v2-35t",
@@ -49,6 +58,8 @@ pub static BOARDS: &[Board] = &[
         fpga: "xc7a35tftg256-2",
         idcode: 0x0362_D093,
         bridge: "a35t_256",
+        bridge_fallback: None,
+        nor_flash: false,
     },
     Board {
         id: "au-v2-50t",
@@ -57,6 +68,8 @@ pub static BOARDS: &[Board] = &[
         fpga: "xc7a50tftg256-2",
         idcode: 0x0362_C093,
         bridge: "a50t_256",
+        bridge_fallback: None,
+        nor_flash: false,
     },
     Board {
         id: "pt-v2-100t",
@@ -65,6 +78,8 @@ pub static BOARDS: &[Board] = &[
         fpga: "xc7a100tfgg484-2",
         idcode: 0x1363_1093,
         bridge: "a100t_484",
+        bridge_fallback: None,
+        nor_flash: false,
     },
     Board {
         id: "pt-v2-200t",
@@ -73,6 +88,8 @@ pub static BOARDS: &[Board] = &[
         fpga: "xc7a200tfbg484-2",
         idcode: 0x1363_6093,
         bridge: "a200t_484",
+        bridge_fallback: None,
+        nor_flash: false,
     },
     Board {
         id: "mb03u",
@@ -82,6 +99,8 @@ pub static BOARDS: &[Board] = &[
         // Verified on hardware (MB03+ Ultimate LMN128-050).
         idcode: 0x0362_F093,
         bridge: "s50_484",
+        bridge_fallback: None,
+        nor_flash: false,
     },
     Board {
         id: "retrocorex",
@@ -90,7 +109,10 @@ pub static BOARDS: &[Board] = &[
         ftdi_description: "RCX",
         fpga: "xc7a100tfgg484-1",
         idcode: 0x1363_1093,
-        bridge: "a100t_484",
+        // Running light on LED0-LED7 and access to the parallel flash (FLASH1, SST39VF).
+        bridge: "rcx",
+        bridge_fallback: Some("a100t_484"),
+        nor_flash: true,
     },
 ];
 

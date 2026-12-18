@@ -450,7 +450,8 @@ impl LoaderApp {
             return;
         };
         let slot = self.settings.slots[self.settings.selected_slot].clone();
-        if kind != FlashJob::Erase && slot.path.is_empty() {
+        let needs_slot = matches!(kind, FlashJob::Program | FlashJob::Verify);
+        if needs_slot && slot.path.is_empty() {
             self.log.push("The selected slot is empty.".into());
             return;
         }
@@ -619,6 +620,39 @@ impl LoaderApp {
                     theme::pill(ui, "Whole flash is erased before programming", p.orange);
                 }
             });
+            if board
+                .as_ref()
+                .and_then(|b| b.board)
+                .is_some_and(|b| b.nor_flash)
+            {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new("Parallel flash").color(p.secondary));
+                    if ui
+                        .add_enabled(!busy, theme::secondary("Read to file"))
+                        .on_hover_text(
+                            "Read the whole parallel flash (FLASH1) into a new file\n\
+                             RCX_<serial>_flash2_<date>.bin next to eloader",
+                        )
+                        .clicked()
+                    {
+                        self.start_flash_job(FlashJob::NorRead);
+                    }
+                    if ui
+                        .add_enabled(!busy, theme::secondary("Write file…"))
+                        .on_hover_text(
+                            "Erase the parallel flash (FLASH1) and write a file into it\n\
+                             (bytes in little-endian word order)",
+                        )
+                        .clicked()
+                        && let Some(path) = rfd::FileDialog::new()
+                            .set_title("Write file into the parallel flash")
+                            .set_directory(exe_dir())
+                            .pick_file()
+                    {
+                        self.start_flash_job(FlashJob::NorWrite(path));
+                    }
+                });
+            }
             self.ui_progress(ui, busy);
         });
     }
@@ -1027,11 +1061,15 @@ impl Drop for LoaderApp {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum FlashJob {
     Program,
     Verify,
     Erase,
+    /// Read the RetroCoreX parallel flash into a new file next to the executable.
+    NorRead,
+    /// Write a file into the RetroCoreX parallel flash.
+    NorWrite(PathBuf),
 }
 
 /// Background job: program / verify / erase the configuration flash.
@@ -1088,10 +1126,10 @@ fn flash_job(
             }
             if kind == FlashJob::Program {
                 ops::program_flash(board, &bitstream.data, options, &mut job)?;
-                "Flash programmed"
+                "Flash programmed".to_string()
             } else {
                 ops::verify_flash(board, &bitstream.data, &mut job)?;
-                "Flash verified"
+                "Flash verified".to_string()
             }
         }
         FlashJob::Erase => {
@@ -1101,10 +1139,72 @@ fn flash_job(
                 board.serial
             )));
             ops::erase_flash(board, &mut job)?;
-            "Flash erased"
+            "Flash erased".to_string()
+        }
+        FlashJob::NorRead => {
+            let _ = tx.send(Msg::Log(format!(
+                "Read parallel flash: {} / {}",
+                board.board_name(),
+                board.serial
+            )));
+            let data = ops::read_nor(board, &mut job)?;
+            let path = nor_file_path(&board.serial)?;
+            std::fs::write(&path, &data)
+                .map_err(|e| anyhow::anyhow!("cannot write {}: {e}", path.display()))?;
+            format!("Parallel flash saved to {}", path.display())
+        }
+        FlashJob::NorWrite(path) => {
+            let _ = tx.send(Msg::Log(format!(
+                "Write parallel flash: {} ({} / {})",
+                path.display(),
+                board.board_name(),
+                board.serial
+            )));
+            let data = std::fs::read(&path)
+                .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", path.display()))?;
+            ops::write_nor(board, &data, options.verify, &mut job)?;
+            "Parallel flash written".to_string()
         }
     };
     Ok(format!("{what} in {:.1} s.", start.elapsed().as_secs_f64()))
+}
+
+/// Folder of the executable (where parallel flash images are stored).
+fn exe_dir() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// New file name for a parallel flash image: `RCX_<serial>_flash2_<YYYYMMDD-HHMMSS>.bin`
+/// (UTC time) next to the executable.
+fn nor_file_path(serial: &str) -> anyhow::Result<PathBuf> {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let (days, rem) = ((secs / 86_400) as i64, secs % 86_400);
+    // Civil date from days since 1970-01-01 (H. Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let serial: String = serial
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    Ok(exe_dir().join(format!(
+        "RCX_{serial}_flash2_{year:04}{month:02}{day:02}-{:02}{:02}{:02}.bin",
+        rem / 3600,
+        rem / 60 % 60,
+        rem % 60
+    )))
 }
 
 /// Background job: program the FPGA RAM from a slot.

@@ -141,6 +141,8 @@ eloader flash  <file.bin|.bit> | --slot <n> [--no-verify]
 eloader verify <file.bin|.bit> | --slot <n>
 eloader erase
 eloader read   <out.bin> [--size <bytes>]
+eloader nor read <out.bin>      # RetroCoreX parallel flash (FLASH1)
+eloader nor write <in.bin> [--no-verify]
 eloader serial [--baud 115200] [--hex] [--log <file>]
 eloader slots  [set <n> <path> [--name <text>] | clear <n>]
 eloader udev   install|print    # Linux only

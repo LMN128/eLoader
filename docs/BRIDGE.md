@@ -23,7 +23,17 @@ Source: `bridge/rtl/eloader_bridge.v` (one file for all FPGAs).
 - Optional running light (`ELOADER_LEDS`, board specific variants only): eight active-high user LEDs show a
   "Knight Rider" light with a dimmed tail while the bridge is loaded, i.e. during flash programming, verify
   and erase. It runs from the internal configuration oscillator (`STARTUPE2.CFGMCLK`, about 65 MHz, so about
-  8 steps per second). The LED pins are listed per variant in `build.tcl` (`LED_PINS`).
+  8 steps per second). The LED pins are listed per variant in `build.tcl` (`VARIANT_PINS`).
+- Optional parallel NOR flash (`ELOADER_NOR`, RetroCoreX `FLASH1`, SST39VF160x/320x x16): USER3 (IR `0x22`)
+  is a 48-bit command register. Shifted in: `[3:0]` op (0 NOP, 1 SET_ADDR, 2 READ at the address counter
+  then +1, 3 WRITE one bus cycle, 4 PROGRAM = `555/AA`, `2AA/55`, `555/A0`, data at the address counter
+  then +1), `[27:4]` word address, `[43:28]` data. The operation starts in Update-DR and runs on `TCK`, so
+  the loader clocks TCK in Run-Test/Idle afterwards (read and write 7 clocks, program 28 clocks, plus the
+  10 µs word program time). Captured: `[15:0]` last read word, `[16]` RY/BY#, `[17]` busy, `[47:32]`
+  `0x4E52` ("NR"). The SRAM on the same bus (`RAM1`) is held deselected, `WP#` is driven high, `RY/BY#`
+  has the FPGA pull-up. The loader reads many words per USB round trip (queued DR scans), erases 2 KWord
+  sectors (or the whole chip for large files, toggle-bit polling) and maps files in little-endian word
+  order (byte `2n` = DQ7..0 of word `n`).
 
 This replaces the FIFO-based protocol of Alchitry's `au-bridge` (and the LMN128 `mb-bridge`), whose
 streaming write is faster but tied to one flash type and to a board clock.
@@ -38,7 +48,7 @@ streaming write is faster but tied to one flash type and to a board clock.
 | `a100t_484` | xc7a100tfgg484-1 | Alchitry Pt V2 100T |
 | `a200t_484` | xc7a200tfbg484-1 | Alchitry Pt V2 200T |
 | `s50_484` | xc7s50fgga484-1 | MB03+ Ultimate |
-| `rcx` | xc7a100tfgg484-1 | RetroCoreX (running light on LED0–LED7: P20 U21 P19 R19 T20 W21 W22 N15) |
+| `rcx` | xc7a100tfgg484-1 | RetroCoreX: running light on LED0–LED7, parallel flash FLASH1 on USER3 |
 
 Speed grade -1 bitstreams also run on -2 parts. Bank 14 is assumed to be 3.3 V (`LVCMOS33`) on all boards.
 
@@ -53,6 +63,9 @@ vivado -mode batch -source bridge/build.tcl -tclargs s50_484        # one varian
 vivado -mode batch -source bridge/build.tcl -tclargs rcx            # RetroCoreX
 vivado -mode batch -source bridge/build.tcl -tclargs all project    # + .xpr projects for the GUI
 ```
+
+Every `bridge/bin/<variant>.bin` is embedded at build time (`crates/eloader-core/build.rs`). Until
+`rcx.bin` exists, RetroCoreX falls back to `a100t_484` (configuration flash only).
 
 Results: `bridge/bin/<variant>.bin` (commit these) and `bridge/build/<variant>/` with reports, the generated
 XDC, the `.bit` and the optional project (not tracked).

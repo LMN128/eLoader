@@ -309,3 +309,86 @@ fn read_flash_once(board: &DetectedBoard, len: Option<usize>, job: &mut Job) -> 
     finish(bridge, job)?;
     Ok(data)
 }
+
+// ---------------------------------------------------------------- parallel NOR flash (RetroCoreX)
+
+fn check_nor_board(board: &DetectedBoard) -> Result<()> {
+    match board.board {
+        Some(b) if b.nor_flash => Ok(()),
+        _ => Err(Error::Other(
+            "this board has no parallel flash (RetroCoreX only)".into(),
+        )),
+    }
+}
+
+/// Read the whole parallel NOR flash (RetroCoreX FLASH1) as little-endian words.
+pub fn read_nor(board: &DetectedBoard, job: &mut Job) -> Result<Vec<u8>> {
+    check_nor_board(board)?;
+    with_usb_recovery(board, job, read_nor_once)
+}
+
+fn read_nor_once(board: &DetectedBoard, job: &mut Job) -> Result<Vec<u8>> {
+    let (mut bridge, _) = open_bridge(board, job)?;
+    let words = {
+        let mut nor = crate::nor::Nor::open(&mut bridge)?;
+        let info = nor.identify()?;
+        (job.log)(format!("Parallel flash: {}", info.describe()));
+        (job.log)(format!("Reading {} bytes...", info.bytes()));
+        nor.read(0, info.words, Phase::Read, &mut *job.progress, job.cancel)?
+    };
+    finish(bridge, job)?;
+    Ok(crate::nor::words_to_bytes(&words))
+}
+
+/// Erase, program and optionally verify the parallel NOR flash (RetroCoreX FLASH1).
+pub fn write_nor(board: &DetectedBoard, data: &[u8], verify: bool, job: &mut Job) -> Result<()> {
+    check_nor_board(board)?;
+    with_usb_recovery(board, job, |b, job| write_nor_once(b, data, verify, job))
+}
+
+fn write_nor_once(board: &DetectedBoard, data: &[u8], verify: bool, job: &mut Job) -> Result<()> {
+    let (mut bridge, _) = open_bridge(board, job)?;
+    {
+        let mut nor = crate::nor::Nor::open(&mut bridge)?;
+        let info = nor.identify()?;
+        (job.log)(format!("Parallel flash: {}", info.describe()));
+        if data.len() > info.bytes() {
+            return Err(Error::Other(format!(
+                "file ({} bytes) is larger than the parallel flash ({} bytes)",
+                data.len(),
+                info.bytes()
+            )));
+        }
+        let words = crate::nor::bytes_to_words(data);
+        if words.len() * 2 > info.bytes() / 2 {
+            (job.log)("Erasing the whole parallel flash...".into());
+            (job.progress)(Phase::Erase, 0, 1);
+            nor.erase_chip()?;
+            (job.progress)(Phase::Erase, 1, 1);
+        } else {
+            (job.log)(format!("Erasing {} kB...", words.len().div_ceil(2048) * 4));
+            nor.erase_sectors(words.len(), &mut *job.progress, job.cancel)?;
+        }
+        (job.log)(format!("Writing {} bytes...", data.len()));
+        nor.program(&words, &mut *job.progress, job.cancel)?;
+        if verify {
+            (job.log)("Verifying...".into());
+            let read = crate::nor::words_to_bytes(&nor.read(
+                0,
+                words.len(),
+                Phase::Verify,
+                &mut *job.progress,
+                job.cancel,
+            )?);
+            if let Some(i) = read.iter().zip(data).position(|(a, b)| a != b) {
+                return Err(Error::VerifyFailed {
+                    address: i,
+                    expected: data[i],
+                    read: read[i],
+                });
+            }
+            (job.log)("Verify OK.".into());
+        }
+    }
+    finish(bridge, job)
+}

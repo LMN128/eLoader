@@ -7,6 +7,7 @@ pub mod bitfile;
 pub mod boards;
 pub mod detect;
 pub mod flash;
+pub mod nor;
 pub mod ops;
 pub mod xilinx;
 

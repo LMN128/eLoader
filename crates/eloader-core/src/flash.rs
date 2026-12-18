@@ -13,30 +13,8 @@ use crate::detect::DetectedBoard;
 use crate::xilinx::{self, instr};
 use crate::{Error, Result};
 
-/// Embedded bridge bitstreams (built by `bridge/build.tcl`).
-const BRIDGES: &[(&str, &[u8])] = &[
-    (
-        "a35t_256",
-        include_bytes!("../../../bridge/bin/a35t_256.bin"),
-    ),
-    (
-        "a50t_256",
-        include_bytes!("../../../bridge/bin/a50t_256.bin"),
-    ),
-    (
-        "a100t_256",
-        include_bytes!("../../../bridge/bin/a100t_256.bin"),
-    ),
-    (
-        "a100t_484",
-        include_bytes!("../../../bridge/bin/a100t_484.bin"),
-    ),
-    (
-        "a200t_484",
-        include_bytes!("../../../bridge/bin/a200t_484.bin"),
-    ),
-    ("s50_484", include_bytes!("../../../bridge/bin/s50_484.bin")),
-];
+/// Embedded bridge bitstreams: every `bridge/bin/<variant>.bin` (see build.rs).
+const BRIDGES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/bridges.rs"));
 
 /// Bridge ID register: "ELB" + protocol version.
 const BRIDGE_ID_MAGIC: u32 = 0x454C_4200;
@@ -71,6 +49,14 @@ mod cmd {
     pub const JEDEC_ID: u8 = 0x9F;
     pub const CHIP_ERASE: u8 = 0xC7;
     pub const NOP: u8 = 0xFF;
+}
+
+/// Embedded bitstream of a bridge variant.
+fn bridge_image(name: &str) -> Option<&'static [u8]> {
+    BRIDGES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, data)| *data)
 }
 
 /// Progress phases reported to the caller.
@@ -207,10 +193,8 @@ impl Bridge {
                 "flash programming needs a known board type".into(),
             ));
         };
-        let image = BRIDGES
-            .iter()
-            .find(|(name, _)| *name == info.bridge)
-            .map(|(_, data)| *data)
+        let image = bridge_image(info.bridge)
+            .or_else(|| info.bridge_fallback.and_then(bridge_image))
             .ok_or_else(|| Error::Other(format!("no bridge bitstream '{}'", info.bridge)))?;
 
         jtag.set_frequency(BRIDGE_LOAD_FREQ_HZ.min(max_hz))?;
@@ -242,6 +226,16 @@ impl Bridge {
         bridge.write(&[cmd::NOP])?;
         bridge.write(&[cmd::NOP])?;
         Ok(bridge)
+    }
+
+    /// The JTAG connection (used by [`crate::nor`] for the USER3 chain).
+    pub(crate) fn jtag(&mut self) -> &mut Jtag {
+        &mut self.jtag
+    }
+
+    /// Upper limit of the JTAG clock chosen by the caller.
+    pub(crate) fn max_hz(&self) -> u32 {
+        self.write_hz.max(self.read_hz)
     }
 
     fn set_clock(&mut self, hz: u32) -> Result<()> {
@@ -505,7 +499,9 @@ mod tests {
         }
         for board in crate::BOARDS {
             assert!(
-                BRIDGES.iter().any(|(n, _)| *n == board.bridge),
+                bridge_image(board.bridge)
+                    .or_else(|| board.bridge_fallback.and_then(bridge_image))
+                    .is_some(),
                 "{} has no bridge",
                 board.id
             );

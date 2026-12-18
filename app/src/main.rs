@@ -103,6 +103,11 @@ enum Command {
         #[arg(short, long, default_value = "0")]
         device: String,
     },
+    /// Read or write the parallel flash of a RetroCoreX (FLASH1).
+    Nor {
+        #[command(subcommand)]
+        action: NorAction,
+    },
     /// Read the flash into a file.
     Read {
         /// Output file.
@@ -123,6 +128,29 @@ mod exit {
     pub const MISMATCH: u8 = 3;
     pub const VERIFY: u8 = 4;
     pub const CANCELLED: u8 = 5;
+}
+
+#[derive(Subcommand)]
+enum NorAction {
+    /// Read the whole parallel flash into a file (little-endian words).
+    Read {
+        /// Output file.
+        file: PathBuf,
+        /// Board index or serial number.
+        #[arg(short, long, default_value = "0")]
+        device: String,
+    },
+    /// Erase the parallel flash and write a file into it (little-endian words).
+    Write {
+        /// Input file.
+        file: PathBuf,
+        /// Board index or serial number.
+        #[arg(short, long, default_value = "0")]
+        device: String,
+        /// Skip the read-back verification.
+        #[arg(long)]
+        no_verify: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -164,6 +192,14 @@ fn main() -> ExitCode {
         Some(Command::Verify { file, device }) => cmd_verify(&file, &device),
         Some(Command::Erase { device }) => cmd_erase(&device),
         Some(Command::Read { file, size, device }) => cmd_read(&file, size, &device),
+        Some(Command::Nor { action }) => match action {
+            NorAction::Read { file, device } => cmd_nor_read(&file, &device),
+            NorAction::Write {
+                file,
+                device,
+                no_verify,
+            } => cmd_nor_write(&file, &device, !no_verify),
+        },
         Some(Command::Udev) => {
             print!("{}", eloader_ftdi::usb::UDEV_RULE);
             eprintln!();
@@ -481,4 +517,18 @@ fn cmd_read(file: &std::path::Path, size: Option<usize>, device: &str) -> Result
     std::fs::write(file, &data).with_context(|| format!("cannot write {}", file.display()))?;
     println!("Saved {} bytes to {}.", data.len(), file.display());
     Ok(())
+}
+
+fn cmd_nor_read(file: &std::path::Path, device: &str) -> Result<()> {
+    let board = select_board(device)?;
+    let data = run_job(|job| ops::read_nor(&board, job))?;
+    std::fs::write(file, &data).with_context(|| format!("cannot write {}", file.display()))?;
+    println!("Saved {} bytes to {}.", data.len(), file.display());
+    Ok(())
+}
+
+fn cmd_nor_write(file: &std::path::Path, device: &str, verify: bool) -> Result<()> {
+    let board = select_board(device)?;
+    let data = std::fs::read(file).with_context(|| format!("cannot read {}", file.display()))?;
+    run_job(|job| ops::write_nor(&board, &data, verify, job))
 }
