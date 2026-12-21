@@ -10,6 +10,8 @@
     <string>com.lmn128.eloader</string>
     <key>CFBundleExecutable</key>
     <string>eloader</string>
+    <key>CFBundleIconFile</key>
+    <string>eloader</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

@@ -97,6 +97,8 @@ jobs:
           lipo -create -output "$app/Contents/MacOS/eloader" \
             target/x86_64-apple-darwin/release/eloader target/aarch64-apple-darwin/release/eloader
           sed "s/@VERSION@/$v/g" dist/macos/Info.plist > "$app/Contents/Info.plist"
+          mkdir -p "$app/Contents/Resources"
+          cp app/assets/icon/eloader.icns "$app/Contents/Resources/eloader.icns"
           # ad-hoc signature (required to run on Apple Silicon)
           codesign --force --deep --sign - "$app"
           cp "$app/Contents/MacOS/eloader" "$d/eloader"

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100">
+  <!-- eLeMeNt Loader icon: flash memory chip with a lightning bolt (16-32 px: eloader-small.svg) -->
+  <rect x="4" y="4" width="92" height="92" rx="22" fill="#0F6E56"/>
+  <rect x="24" y="22" width="52" height="56" rx="8" fill="#E1F5EE"/>
+  <g fill="#9FE1CB">
+    <rect x="16" y="32" width="8" height="5" rx="1.5"/>
+    <rect x="16" y="47" width="8" height="5" rx="1.5"/>
+    <rect x="16" y="62" width="8" height="5" rx="1.5"/>
+    <rect x="76" y="32" width="8" height="5" rx="1.5"/>
+    <rect x="76" y="47" width="8" height="5" rx="1.5"/>
+    <rect x="76" y="62" width="8" height="5" rx="1.5"/>
+  </g>
+  <path d="M54 28 L38 54 H50 L45 72 L62 44 H50 Z" fill="#EF9F27"/>
+</svg>

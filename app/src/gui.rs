@@ -28,6 +28,10 @@ pub fn run() -> anyhow::Result<()> {
     let settings = Settings::load();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(format!("eLeMeNt Loader {VERSION}"))
+        .with_icon(
+            eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/eloader-256.png"))
+                .unwrap_or_default(),
+        )
         .with_inner_size([820.0, 600.0])
         .with_min_inner_size([600.0, 400.0])
         .with_maximized(settings.window_maximized)
