@@ -539,6 +539,10 @@ impl LoaderApp {
         let slot_index = self.settings.selected_slot;
         let slot = self.settings.slots[slot_index].clone();
         let has_file = !slot.path.is_empty();
+        let has_nor = board
+            .as_ref()
+            .and_then(|b| b.board)
+            .is_some_and(|b| b.nor_flash);
         theme::card(false, &p).show(ui, |ui| {
             ui.set_width(ui.available_width());
             // Target: which file goes to which board.
@@ -603,6 +607,33 @@ impl LoaderApp {
                 {
                     self.confirm_erase = true;
                 }
+                if has_nor {
+                    ui.separator();
+                    if ui
+                        .add_enabled(!busy, theme::secondary("Read"))
+                        .on_hover_text(
+                            "Parallel flash (FLASH1): read it whole into a new file\n\
+                             RCX_<serial>_flash2_<date>.bin next to eloader",
+                        )
+                        .clicked()
+                    {
+                        self.start_flash_job(FlashJob::NorRead);
+                    }
+                    if ui
+                        .add_enabled(!busy, theme::secondary("Write"))
+                        .on_hover_text(
+                            "Parallel flash (FLASH1): erase it, write a file and verify\n\
+                             (bytes in little-endian word order)",
+                        )
+                        .clicked()
+                        && let Some(path) = rfd::FileDialog::new()
+                            .set_title("Write file into the parallel flash")
+                            .set_directory(exe_dir())
+                            .pick_file()
+                    {
+                        self.start_flash_job(FlashJob::NorWrite(path));
+                    }
+                }
                 if busy && ui.add(theme::secondary("Cancel")).clicked() {
                     self.cancel.store(true, Ordering::Relaxed);
                 }
@@ -620,39 +651,6 @@ impl LoaderApp {
                     theme::pill(ui, "Whole flash is erased before programming", p.orange);
                 }
             });
-            if board
-                .as_ref()
-                .and_then(|b| b.board)
-                .is_some_and(|b| b.nor_flash)
-            {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new("Parallel flash").color(p.secondary));
-                    if ui
-                        .add_enabled(!busy, theme::secondary("Read to file"))
-                        .on_hover_text(
-                            "Read the whole parallel flash (FLASH1) into a new file\n\
-                             RCX_<serial>_flash2_<date>.bin next to eloader",
-                        )
-                        .clicked()
-                    {
-                        self.start_flash_job(FlashJob::NorRead);
-                    }
-                    if ui
-                        .add_enabled(!busy, theme::secondary("Write file…"))
-                        .on_hover_text(
-                            "Erase the parallel flash (FLASH1) and write a file into it\n\
-                             (bytes in little-endian word order)",
-                        )
-                        .clicked()
-                        && let Some(path) = rfd::FileDialog::new()
-                            .set_title("Write file into the parallel flash")
-                            .set_directory(exe_dir())
-                            .pick_file()
-                    {
-                        self.start_flash_job(FlashJob::NorWrite(path));
-                    }
-                });
-            }
             self.ui_progress(ui, busy);
         });
     }
@@ -1162,8 +1160,8 @@ fn flash_job(
             )));
             let data = std::fs::read(&path)
                 .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", path.display()))?;
-            ops::write_nor(board, &data, options.verify, &mut job)?;
-            "Parallel flash written".to_string()
+            ops::write_nor(board, &data, true, &mut job)?;
+            "Parallel flash written and verified".to_string()
         }
     };
     Ok(format!("{what} in {:.1} s.", start.elapsed().as_secs_f64()))
